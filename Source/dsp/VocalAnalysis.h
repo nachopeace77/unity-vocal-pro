@@ -79,6 +79,12 @@ struct Phrase
 
 /** Brillo (relacion de agudos) de la toma alrededor de una muestra, para la barra Bright/Dark en vivo.
     Devuelve 0 si ahi no hay voz (silencio). */
+/** Brillo calibrado de referencia para Live (no hay toma completa para calibrar). */
+constexpr float kLiveAutoBrightness = 0.13f;
+/** Escala de la barra Bright/Dark: de punta a punta son +/- 2.4 decadas de brillo alrededor del
+    punto calibrado (asi, como en splitS, la voz normal se ve abajo en azul y las S suben en naranja). */
+constexpr float kBrightnessDecades = 2.4f;
+
 struct GainPlan
 {
     double sampleRate = 48000.0;
@@ -120,7 +126,7 @@ inline float brightnessAt (const VocalFeatures& f, int64_t sample, int num) noex
     const auto a = (size_t) (sample / f.hop), b = (size_t) ((sample + std::max (1, num)) / f.hop) + 1;
     float best = 0.0f;
     for (size_t i = a; i < b && i < f.frames.size(); ++i)
-        if (f.frames[i].rmsDb > f.noiseFloorDb + 6.0f && f.frames[i].rmsDb > -86.0f)
+        if (f.frames[i].rmsDb > f.noiseFloorDb + 2.0f && f.frames[i].rmsDb > -86.0f)
             best = std::max (best, f.frames[i].hfRatio);
     return best;
 }

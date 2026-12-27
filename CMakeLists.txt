@@ -57,7 +57,9 @@ juce_add_binary_data(UnityVocalProData
         Resources/fonts/Barlow-Bold.ttf
         Resources/fonts/BarlowCondensed-SemiBold.ttf
         Resources/fonts/JetBrainsMono.ttf
-        Resources/fonts/GreatVibes-Regular.ttf)
+        Resources/fonts/GreatVibes-Regular.ttf
+        Resources/fonts/Inter-Medium.ttf
+        Resources/fonts/Inter-SemiBold.ttf)
 
 target_sources(UnityVocalPro
     PRIVATE

@@ -27,7 +27,7 @@ inline const juce::Colour silence   { 0xff3a4757 };
 
 struct Fonts
 {
-    juce::Typeface::Ptr regular, semibold, bold, condensed, mono, script;
+    juce::Typeface::Ptr regular, semibold, bold, condensed, mono, script, brandSemi;
 
     static Fonts& get()
     {
@@ -37,7 +37,9 @@ struct Fonts
 
     juce::Font ui (float size, bool strong = false) const   { return juce::Font (juce::FontOptions (strong ? semibold : regular).withHeight (size)); }
     juce::Font heavy (float size) const                     { return juce::Font (juce::FontOptions (bold).withHeight (size)); }
-    juce::Font label (float size) const                     { return juce::Font (juce::FontOptions (condensed).withHeight (size)); }
+    juce::Font label (float size) const                     { return juce::Font (juce::FontOptions (condensed).withHeight (size * 0.92f)); }
+    /** Letra de la marca (logo UNITY / VOCAL PRO): se queda en Barlow. */
+    juce::Font brand (float size) const                     { return juce::Font (juce::FontOptions (brandSemi).withHeight (size)); }
     juce::Font number (float size) const                    { return juce::Font (juce::FontOptions (mono).withHeight (size)); }
     juce::Font signature (float size) const                 { return juce::Font (juce::FontOptions (script).withHeight (size)); }
 
@@ -45,10 +47,12 @@ private:
     Fonts()
     {
         auto load = [] (const void* d, int n) { return juce::Typeface::createSystemTypefaceFor (d, (size_t) n); };
-        regular   = load (BinaryData::BarlowRegular_ttf, BinaryData::BarlowRegular_ttfSize);
-        semibold  = load (BinaryData::BarlowSemiBold_ttf, BinaryData::BarlowSemiBold_ttfSize);
+        // textos de la interfaz en Inter (mas legible en tamanos chicos); la marca sigue en Barlow
+        regular   = load (BinaryData::InterMedium_ttf, BinaryData::InterMedium_ttfSize);
+        semibold  = load (BinaryData::InterSemiBold_ttf, BinaryData::InterSemiBold_ttfSize);
+        brandSemi = load (BinaryData::BarlowSemiBold_ttf, BinaryData::BarlowSemiBold_ttfSize);
         bold      = load (BinaryData::BarlowBold_ttf, BinaryData::BarlowBold_ttfSize);
-        condensed = load (BinaryData::BarlowCondensedSemiBold_ttf, BinaryData::BarlowCondensedSemiBold_ttfSize);
+        condensed = load (BinaryData::InterSemiBold_ttf, BinaryData::InterSemiBold_ttfSize);
         mono      = load (BinaryData::JetBrainsMono_ttf, BinaryData::JetBrainsMono_ttfSize);
         script    = load (BinaryData::GreatVibesRegular_ttf, BinaryData::GreatVibesRegular_ttfSize);
     }
@@ -58,6 +62,8 @@ private:
 inline void drawSpaced (juce::Graphics& g, const juce::String& s, juce::Rectangle<float> area,
                         const juce::Font& font, float tracking, juce::Justification just)
 {
+    // Inter es mas ancha que la condensada de antes: menos espacio entre letras en las etiquetas
+    if (font.getTypefacePtr() == Fonts::get().condensed) tracking *= 0.55f;
     juce::GlyphArrangement ga;
     ga.addLineOfText (font, s, 0.0f, 0.0f);
     for (int i = 0; i < ga.getNumGlyphs(); ++i)

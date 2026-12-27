@@ -23,12 +23,12 @@ bool AnalysisSettings::operator== (const AnalysisSettings& o) const noexcept
 
 float brightnessThresholdFor (float autoThreshold, float brightness) noexcept
 {
-    return juce::jlimit (0.02f, 0.95f, autoThreshold * std::pow (10.0f, 0.6f * juce::jlimit (-1.0f, 1.0f, brightness)));
+    return juce::jlimit (0.002f, 0.98f, autoThreshold * std::pow (10.0f, kBrightnessDecades * juce::jlimit (-1.0f, 1.0f, brightness)));
 }
 
 float flatnessThresholdFor (float tone) noexcept
 {
-    return 0.05f + 0.35f * juce::jlimit (0.0f, 1.0f, tone);
+    return 0.02f + 0.29f * juce::jlimit (0.0f, 1.0f, tone);   // 45 -> 0.15 (ajustado contra splitS)
 }
 
 //==============================================================================
@@ -142,7 +142,7 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
         if (v.size() > 400)
         {
             std::sort (v.begin(), v.end());
-            const float lo = v[v.size() / 2], hiV = v[(size_t) ((double) (v.size() - 1) * 0.997)];
+            const float lo = v[v.size() / 100], hiV = v[(size_t) ((double) (v.size() - 1) * 0.997)];
             const int bins = 60;
             std::vector<float> h ((size_t) bins, 0.0f);
             if (hiV > lo + 0.2f)
@@ -157,10 +157,14 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
                     for (int j = std::max (0, i - 2); j <= std::min (bins - 1, i + 2); ++j) { s += h[(size_t) j]; ++c; }
                     hs[(size_t) i] = s / (float) c;
                 }
-                int best = 10;
-                for (int i = 10; i < bins - 5; ++i) if (hs[(size_t) i] < hs[(size_t) best]) best = i;
-                const float centre = lo + (hiV - lo) * ((float) best + 0.5f) / bins;
-                f.autoBrightness = juce::jlimit (0.08f, 0.7f, std::pow (10.0f, centre));
+                // el valle entre voz y S es ancho: el umbral va justo encima de donde termina el
+                // grupo de la voz (x2.4), como hace splitS (comparado con splitS en una voz real)
+                int peak = 0;
+                for (int i = 0; i < bins / 2; ++i) if (hs[(size_t) i] > hs[(size_t) peak]) peak = i;
+                int edge = peak;
+                while (edge < bins - 1 && hs[(size_t) edge] > 0.05f * hs[(size_t) peak]) ++edge;
+                const float edgeLog = lo + (hiV - lo) * ((float) edge + 0.5f) / bins;
+                f.autoBrightness = juce::jlimit (0.05f, 0.6f, 2.4f * std::pow (10.0f, edgeLog));
             }
         }
     }
@@ -279,7 +283,7 @@ namespace
     }
 }
 
-GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
+static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings& s)
 {
     GainPlan plan;
     plan.sampleRate = f.sampleRate;
@@ -302,7 +306,7 @@ GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
     for (size_t i = 0; i < n; ++i)
     {
         const auto& ff = f.frames[i];
-        sib[i] = (ff.rmsDb > f.noiseFloorDb + 6.0f && ff.rmsDb > -86.0f
+        sib[i] = (ff.rmsDb > f.noiseFloorDb + 2.0f && ff.rmsDb > -86.0f
                   && ff.hfRatio > bThr && ff.flatness > fThr) ? 1 : 0;
     }
     fillShortGaps (sib, msToFrames (20.0f));
@@ -478,6 +482,59 @@ GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
     for (size_t i = 0; i < n; ++i)
         if (plan.sibilant[i] && (i == 0 || ! plan.sibilant[i - 1])) ++plan.numSibilants;
 
+    return plan;
+}
+
+namespace
+{
+    /** Lectura tipica de bx_meter / Peace Monitor (RMS de energia, 0.45 s, sin +3) sobre la voz:
+        mediana de la lectura en los bloques con voz. ganancia = nullptr mide la toma original. */
+    float typicalMeterReading (const VocalFeatures& f, const std::vector<float>* gain)
+    {
+        const size_t n = f.frames.size();
+        if (n == 0) return -150.0f;
+        const double hopSec = (double) f.hop / f.sampleRate;
+        const double a = 1.0 - std::exp (-hopSec / 0.45);
+        const float voiceThr = std::max (f.noiseFloorDb + 10.0f, -65.0f);
+        double e = -1.0;
+        std::vector<float> readings;
+        readings.reserve (n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            double p = std::pow (10.0, f.frames[i].rmsDb / 10.0);
+            if (gain != nullptr && i < gain->size()) p *= (double) (*gain)[i] * (double) (*gain)[i];
+            e = e < 0.0 ? p : e + a * (p - e);
+            if (f.frames[i].rmsDb > voiceThr) readings.push_back (powerToDb (e));
+        }
+        if (readings.empty()) return -150.0f;
+        std::nth_element (readings.begin(), readings.begin() + (long) (readings.size() / 2), readings.end());
+        return readings[readings.size() / 2];
+    }
+}
+
+GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
+{
+    // 1a pasada con el objetivo tal cual; luego se corrige para que el medidor (bx_meter /
+    // Peace Monitor) marque exactamente el objetivo sobre la voz procesada.
+    auto plan = computePlanOnce (f, s);
+    if (! plan.referenceFound) return plan;
+
+    const float inMeter = typicalMeterReading (f, nullptr);
+    const float wanted = s.autoGain ? inMeter + s.outputDb : s.targetDb;
+    float outMeter = typicalMeterReading (f, &plan.gain);
+    float corr = 0.0f;
+    for (int pass = 0; pass < 3 && std::abs (wanted - outMeter) > 0.05f; ++pass)
+    {
+        corr += wanted - outMeter;
+        AnalysisSettings s2 = s;
+        if (s.autoGain) s2.outputDb = s.outputDb + corr;
+        else            s2.targetDb = s.targetDb + corr;
+        plan = computePlanOnce (f, s2);
+        outMeter = typicalMeterReading (f, &plan.gain);
+    }
+    plan.targetDb = s.targetDb;
+    plan.inputDb = inMeter;      // lo que marca el medidor en la toma original
+    plan.outputDb = outMeter;    // lo que marcara despues del plugin
     return plan;
 }
 } // namespace uvp

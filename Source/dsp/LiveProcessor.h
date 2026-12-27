@@ -76,7 +76,7 @@ public:
         const int protectFrames = (int) std::lround (s.a.protectionMs / hopMs);
         float silenceDb = s.a.attenuationDb;
         if (s.a.hardCut) silenceDb = s.a.keepAmbience ? -30.0f : -100.0f;
-        const float hfThr = brightnessThresholdFor (0.35f, s.a.brightness);
+        const float hfThr = brightnessThresholdFor (kLiveAutoBrightness, s.a.brightness);
         const size_t decisionDelay = (size_t) std::max (0, (int) ((look - (int) (0.05 * fs)) / hop));
 
         for (auto& r : nr) r.setAmount ((s.cleanOn && ! bypassed) ? s.cleanAmount : 0.0f);
@@ -159,8 +159,8 @@ private:
         if (rmsDb > -120.0f) floorDb = std::min (rmsDb, floorDb + 0.3f * 0.005f);
         noiseFloorShared.store (floorDb);
 
-        const bool sib = rmsDb > floorDb + 6.0f && rmsDb > -86.0f && hf > hfThr;
-        nowBright.store (rmsDb > floorDb + 6.0f && rmsDb > -86.0f ? hf : 0.0f);
+        const bool sib = rmsDb > floorDb + 2.0f && rmsDb > -86.0f && hf > hfThr;
+        nowBright.store (rmsDb > floorDb + 2.0f && rmsDb > -86.0f ? hf : 0.0f);
         const bool voiceNow = (rmsDb > std::max (floorDb + 10.0f, -65.0f)) || sib;
         if (voiceNow) voiceHold = holdFrames;
         const bool voice = voiceNow || voiceHold-- > 0;

@@ -150,7 +150,7 @@ void WaveformView::paintContent (juce::Graphics& g)
             const bool sb = showS && sibCount * 3 >= n;
             const bool sMark = showS && sibCount > 0 && ! sb;
             // altura relativa al nivel tipico de la toma (asi una voz grabada baja tambien se ve grande)
-            const float rel = juce::jlimit (0.0f, 1.0f, (barDb - (d.inputDb - 30.0f)) / 38.0f);
+            const float rel = juce::jlimit (0.0f, 1.0f, (barDb + kAesRmsOffsetDb - (d.inputDb - 30.0f)) / 38.0f);
             float h = plot.getHeight() * 0.86f * rel * rel;
             if (! vc && ! sb) h = juce::jlimit (3.0f, 9.0f, h);
             else h = juce::jmax (h, 14.0f);

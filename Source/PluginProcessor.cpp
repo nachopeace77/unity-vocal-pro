@@ -33,7 +33,7 @@ AnalysisSettings UnityVocalProAudioProcessor::readSettings() const
 {
     AnalysisSettings s;
     s.autoGain = pAutoGain->load() > 0.5f;
-    s.targetDb = pTarget->load();
+    s.targetDb = pTarget->load() - uvp::kAesRmsOffsetDb;   // la perilla esta en la escala de bx_meter / Peace Monitor
     s.outputDb = pOutput->load();
     s.amount = pAmount->load() / 100.0f;
     s.windowMs = speedToWindowMs (pSpeed->load());
@@ -152,7 +152,7 @@ void UnityVocalProAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
     {
         runLive (buffer, bypassed); g = live.getCurrentGainDb();
         status.nowBrightness = live.getNowBrightness();
-        status.liveAutoBrightness = 0.35f;
+        status.liveAutoBrightness = uvp::kLiveAutoBrightness;
         status.playheadSec = -1.0;
     }
     updateMeters (inputCopy, buffer, g);
@@ -174,8 +174,9 @@ void UnityVocalProAudioProcessor::updateMeters (const juce::AudioBuffer<float>& 
             inMeter.push (a / ci);
         }
     }
-    meterOutDb = outMeter.getDb();
-    meterInDb = sameBuffer ? outMeter.getDb() - gainDb : inMeter.getDb();
+    // medidores en la escala de bx_meter (Standard) y Peace Monitor: RMS + 3.01 dB
+    meterOutDb = outMeter.getDb() + uvp::kAesRmsOffsetDb;
+    meterInDb = (sameBuffer ? outMeter.getDb() - gainDb : inMeter.getDb()) + uvp::kAesRmsOffsetDb;
     meterGainDb = gainDb;
 }
 
@@ -304,25 +305,25 @@ void UnityVocalProAudioProcessor::timerCallback()
     }
 
     status.state = stateLive;
-    status.referenceDb = live.getReferenceDb();
-    status.inputDb = live.getReferenceDb();
-    status.outputDb = s.autoGain ? live.getReferenceDb() + s.outputDb : s.targetDb;
-    status.targetDb = s.targetDb;
-    status.brightnessThreshold = uvp::brightnessThresholdFor (0.35f, s.brightness);
+    status.referenceDb = live.getReferenceDb() + uvp::kAesRmsOffsetDb;
+    status.inputDb = live.getReferenceDb() + uvp::kAesRmsOffsetDb;
+    status.outputDb = (s.autoGain ? live.getReferenceDb() + s.outputDb : s.targetDb) + uvp::kAesRmsOffsetDb;
+    status.targetDb = s.targetDb + uvp::kAesRmsOffsetDb;
+    status.brightnessThreshold = uvp::brightnessThresholdFor (uvp::kLiveAutoBrightness, s.brightness);
     status.noiseFloorDb = live.getNoiseFloorDb();
     status.referenceFound = true;
 }
 
 void UnityVocalProAudioProcessor::publishPlanStatus (const GainPlan& plan)
 {
-    status.referenceDb = plan.referenceDb;
-    status.targetDb = plan.targetDb;
+    status.referenceDb = plan.referenceDb + uvp::kAesRmsOffsetDb;
+    status.targetDb = plan.targetDb + uvp::kAesRmsOffsetDb;
     status.noiseFloorDb = plan.noiseFloorDb;
     status.phrases = (int) plan.phrases.size();
     status.sibilants = plan.numSibilants;
     status.referenceFound = plan.referenceFound;
-    status.inputDb = plan.inputDb;
-    status.outputDb = plan.outputDb;
+    status.inputDb = plan.inputDb + uvp::kAesRmsOffsetDb;
+    status.outputDb = plan.outputDb + uvp::kAesRmsOffsetDb;
     status.brightnessThreshold = plan.brightnessThreshold;
 }
 
@@ -477,10 +478,10 @@ void UnityVocalProAudioProcessor::publishDisplay (const VocalFeatures& f, const 
         const auto c1 = (size_t) (ph.end / f.sampleRate / d->durationSec * (double) cols);
         for (size_t c = c0; c < std::min (cols, c1 + 1); ++c) d->voiced[c] = 1;
     }
-    d->targetDb = plan.targetDb;
-    d->inputDb = plan.inputDb;
-    d->outputDb = plan.outputDb;
-    d->referenceDb = plan.referenceDb;
+    d->targetDb = plan.targetDb + uvp::kAesRmsOffsetDb;
+    d->inputDb = plan.inputDb + uvp::kAesRmsOffsetDb;
+    d->outputDb = plan.outputDb + uvp::kAesRmsOffsetDb;
+    d->referenceDb = plan.referenceDb + uvp::kAesRmsOffsetDb;
     d->referenceFound = plan.referenceFound;
 
     {

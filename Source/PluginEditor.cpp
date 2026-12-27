@@ -278,24 +278,25 @@ public:
         g.setColour (borderLo); g.drawHorizontalLine (72, 0, W);
         if (logo.isValid()) g.drawImage (logo, juce::Rectangle<float> (22, 10, 52, 52), juce::RectanglePlacement::centred);
 
-        // logo: UNITY + franja "VOCAL PRO" con borde degradado (como el icono de la linea Unity)
+        // logo: UNITY VOCAL PRO en una linea, sin marco; "VOCAL PRO" con el degradado azul -> menta
         {
-            const auto titleFont = f.ui (27.0f, true);
-            juce::GlyphArrangement wg; wg.addLineOfText (titleFont, "UNITY", 0, 0);
-            for (int i = 0; i < wg.getNumGlyphs(); ++i) wg.getGlyph (i).moveBy (5.0f * (float) i, 0);
-            const float w0 = wg.getBoundingBox (0, -1, true).getWidth();
-            wg.moveRangeOfGlyphs (0, -1, 88.0f, 41.0f);
+            const auto titleFont = f.brand (27.0f);
+            auto line = [&] (const juce::String& t, float x, float tracking)
+            {
+                juce::GlyphArrangement ga; ga.addLineOfText (titleFont, t, 0, 0);
+                for (int i = 0; i < ga.getNumGlyphs(); ++i) ga.getGlyph (i).moveBy (tracking * (float) i, 0);
+                ga.moveRangeOfGlyphs (0, -1, x, 41.0f);
+                return ga;
+            };
+            auto unity = line ("UNITY", 88.0f, 4.0f);
+            const float wUnity = unity.getBoundingBox (0, -1, true).getRight();
             g.setColour (text);
-            wg.draw (g);
-
-            auto badge = juce::Rectangle<float> (88.0f + w0 + 14.0f, 14.0f, 152.0f, 34.0f);
-            juce::Path bp; bp.addRoundedRectangle (badge, 9.0f);
-            g.setColour (juce::Colour (0xff0b1016)); g.fillPath (bp);
-            for (int i = 3; i >= 1; --i) { g.setColour (mint.withAlpha (0.05f * (float) (4 - i))); g.strokePath (bp, juce::PathStrokeType (2.0f + (float) i * 2.0f)); }
-            g.setGradientFill (brandGradient (badge.getX(), 0, badge.getRight(), 0));
-            g.strokePath (bp, juce::PathStrokeType (2.0f));
-            g.setColour (text);
-            drawSpaced (g, "VOCAL PRO", badge, f.ui (19.0f, true), 4.0f, juce::Justification::centred);
+            unity.draw (g);
+            auto vocal = line ("VOCAL PRO", wUnity + 12.0f, 4.0f);
+            const auto vb = vocal.getBoundingBox (0, -1, true);
+            g.setGradientFill (brandGradient (vb.getX(), 0, vb.getRight(), 0));
+            juce::Path vp; vocal.createPath (vp);
+            g.fillPath (vp);
         }
         g.setColour (juce::Colour (0xffc8d3de));
         drawSpaced (g, "ARA VOCAL LEVELER  " + dot + "  SOFT GATE  " + dot + "  SIBILANCE", { 88, 52, 320, 14 }, f.label (10.0f), 3.0f, juce::Justification::centredLeft);
@@ -379,9 +380,9 @@ public:
         g.fillRect (0.0f, fy, W, 64.0f);
         g.setColour (borderLo); g.drawHorizontalLine ((int) fy, 0, W);
         g.setColour (text);
-        drawSpaced (g, "UNITY", { 24, fy + 21, 70, 24 }, f.ui (14.0f, true), 3.0f, juce::Justification::centredLeft);
+        drawSpaced (g, "UNITY", { 24, fy + 21, 70, 24 }, f.brand (14.0f), 3.0f, juce::Justification::centredLeft);
         g.setColour (mint);
-        drawSpaced (g, "VOCAL PRO", { 90, fy + 21, 110, 24 }, f.ui (14.0f, true), 3.0f, juce::Justification::centredLeft);
+        drawSpaced (g, "VOCAL PRO", { 90, fy + 21, 110, 24 }, f.brand (14.0f), 3.0f, juce::Justification::centredLeft);
         g.setColour (dim); g.setFont (f.number (11.0f));
         g.drawText ("v" + juce::String (JucePlugin_VersionString), juce::Rectangle<float> (206, fy + 21, 60, 24), juce::Justification::centredLeft);
         g.setColour (muted); g.setFont (f.ui (13.0f));
@@ -428,7 +429,7 @@ public:
 
         autoGain.setBounds ((int) levelPanel.getRight() - 112, y0 + 12, 94, 26);
         levelBar.setBounds (L.x + 18, y0 + 48, 430, 34);
-        mainKnob.setBounds (L.x + 18, y0 + 90, 176, 196);
+        mainKnob.setBounds (L.x + 18, y0 + 104, 176, 196);   // centrada entre las dos filas de perillas
         amount.setBounds (L.x + 212, y0 + 92, 118, 100);   speed.setBounds (L.x + 330, y0 + 92, 118, 100);
         peaks.setBounds (L.x + 212, y0 + 200, 118, 100);   ceiling.setBounds (L.x + 330, y0 + 200, 118, 100);
 

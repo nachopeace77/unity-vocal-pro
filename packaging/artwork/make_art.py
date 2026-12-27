@@ -95,7 +95,7 @@ def wordmark(im, cx, y, px, stacked=False):
     text(d, (x, y), "UNITY", fb, TEXT, tr)
     text(d, (x + w1 + tr * px * 0.6, y), "VOCAL PRO", fr, MINT, tr)
 
-def badge(im, cx, cy, w, h, label="VOCAL PRO", px=None):
+def badge(im, cx, cy, w, h, label="VOCAL PRO", px=None, face="Barlow-SemiBold.ttf", track=0.18):
     """Franja con borde degradado azul -> menta y texto blanco (como el icono de UnityLink Studio)."""
     S = 4
     W, H = im.size
@@ -114,10 +114,10 @@ def badge(im, cx, cy, w, h, label="VOCAL PRO", px=None):
     draw_gradient_mask(im, ring, x0, x0 + w, [(0, BLUE), (1, MINT)])
     d = ImageDraw.Draw(im)
     px = px or h * 0.5
-    f = font("Barlow-SemiBold.ttf", px)
-    tw = text_w(d, label, f, 0.18)
+    f = font(face, px)
+    tw = text_w(d, label, f, track)
     asc, desc = f.getmetrics()
-    text(d, (cx, cy - (asc + desc) / 2 + desc * 0.15), label, f, TEXT, 0.18, "c")
+    text(d, (cx, cy - (asc + desc) / 2 + desc * 0.15), label, f, TEXT, track, "c")
 
 def rule(im, cx, y, w):
     m = Image.new("L", im.size, 0)
@@ -188,8 +188,9 @@ def app_icon(size):
     border = Image.new("L", (n, n), 0)
     ImageDraw.Draw(border).rounded_rectangle([n * 0.006, n * 0.006, n * 0.994, n * 0.994], radius=n * 0.2, outline=255, width=max(2, int(n * 0.012)))
     draw_gradient_mask(tile, border.point(lambda v: int(v * 0.6)), 0, n, [(0, BLUE), (1, MINT)])
-    wave(tile, n * 0.15, n * 0.42, n * 0.70)
-    badge(tile, n * 0.5, n * 0.70, n * 0.66, n * 0.155, px=n * 0.085)
+    # franja mas grande y letra gruesa para que VOCAL PRO se lea tambien en el escritorio (48 px)
+    wave(tile, n * 0.14, n * 0.36, n * 0.72)
+    badge(tile, n * 0.5, n * 0.71, n * 0.80, n * 0.22, px=n * 0.125, face="Barlow-Bold.ttf", track=0.10)
     out = tile.convert("RGBA"); out.putalpha(mask)
     return out.resize((size, size), Image.LANCZOS)
 

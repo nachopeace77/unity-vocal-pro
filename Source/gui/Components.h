@@ -122,13 +122,12 @@ public:
         const float v = (float) k.slider.getValue();
         juce::String num = juce::String (v, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92"));
         if (autoGain && v > 0.05f) num = "+" + num;
+        // dentro de la tapa solo el valor y la unidad (el nombre va debajo de la perilla)
         g.setColour (text);
-        g.setFont (f.number (20.0f));
-        g.drawText (num, juce::Rectangle<float> (110, 24).withCentre ({ c.x, c.y - 8 }), juce::Justification::centred);
+        g.setFont (f.number (17.0f));
+        g.drawFittedText (num, juce::Rectangle<float> (66, 22).withCentre ({ c.x, c.y - 5 }).toNearestInt(), juce::Justification::centred, 1, 0.8f);
         g.setColour (mint);
-        drawSpaced (g, autoGain ? "dB" : "dB RMS", juce::Rectangle<float> (100, 12).withCentre ({ c.x, c.y + 11 }), f.label (10.0f), 1.0f, juce::Justification::centred);
-        g.setColour (muted);
-        drawSpaced (g, autoGain ? "AUTO GAIN" : "OBJETIVO", juce::Rectangle<float> (100, 12).withCentre ({ c.x, c.y + 23 }), f.label (9.0f), 1.5f, juce::Justification::centred);
+        drawSpaced (g, autoGain ? "dB" : "dB RMS", juce::Rectangle<float> (60, 12).withCentre ({ c.x, c.y + 12 }), f.label (10.0f), 1.0f, juce::Justification::centred);
     }
 
 private:
@@ -226,9 +225,8 @@ public:
 
     void resized() override
     {
-        auto r = getLocalBounds().withTrimmedTop (18).withTrimmedBottom (34);
-        meterArea = r.removeFromLeft (16).toFloat();
-        slider.setBounds (r);
+        slider.setBounds (getLocalBounds().withTrimmedTop (18).withTrimmedBottom (34));
+        slider.getProperties().set ("meterPos", -1.0);
     }
 
     void paint (juce::Graphics& g) override
@@ -244,27 +242,6 @@ public:
         g.setColour (std::abs (v) < 0.5f ? mint : amber);
         g.setFont (f.number (11.5f));
         g.drawText (std::abs (v) < 0.5f ? juce::String ("AUTO") : (v > 0 ? "+" : "") + juce::String (juce::roundToInt (v)), bottom, juce::Justification::centred);
-
-        // barra de brillo en vivo (como splitS): azul = resto, naranja = lo que pasa del umbral (S)
-        const auto sb = slider.getBounds().toFloat();
-        auto slot = juce::Rectangle<float> (meterArea.getCentreX() - 4, sb.getY() + 4, 8, sb.getHeight() - 8);
-        g.setColour (juce::Colour (0xff05080b)); g.fillRoundedRectangle (slot, 4.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (slot, 4.0f, 1.0f);
-        if (level > -99.0f)
-        {
-            const float yLevel = sb.getY() + (float) slider.getPositionOfValue (level);
-            const float yThr = sb.getY() + (float) slider.getPositionOfValue (v);
-            auto bar = slot.reduced (1.5f).withTop (juce::jlimit (slot.getY() + 1.5f, slot.getBottom() - 1.5f, yLevel));
-            auto restPart = bar.withTop (juce::jmax (bar.getY(), yThr));
-            auto sPart = bar.withBottom (juce::jmax (bar.getY(), juce::jmin (bar.getBottom(), yThr)));
-            g.setColour (blue.withAlpha (0.35f)); g.fillRoundedRectangle (restPart.expanded (2.0f), 3.0f);
-            g.setColour (blue); g.fillRoundedRectangle (restPart, 2.5f);
-            if (sPart.getHeight() > 0.5f)
-            {
-                g.setColour (amber.withAlpha (0.4f)); g.fillRoundedRectangle (sPart.expanded (2.0f), 3.0f);
-                g.setColour (amber); g.fillRoundedRectangle (sPart, 2.5f);
-            }
-        }
     }
 
     void paintOverChildren (juce::Graphics& g) override
@@ -273,8 +250,8 @@ public:
         const auto sb = slider.getBounds().toFloat();
         const float y = sb.getY() + 4 + (sb.getHeight() - 8) * 0.5f;
         g.setColour (theme::mint);
-        g.fillRoundedRectangle (sb.getCentreX() + 7, y - 1.5f, 9, 3, 1.5f);
-        g.fillRoundedRectangle (sb.getCentreX() - 16, y - 1.5f, 9, 3, 1.5f);
+        g.fillRoundedRectangle (sb.getCentreX() + 11, y - 1.5f, 9, 3, 1.5f);
+        g.fillRoundedRectangle (sb.getCentreX() - 20, y - 1.5f, 9, 3, 1.5f);
     }
 
     juce::Slider slider;
@@ -286,20 +263,29 @@ private:
         const float hf = proc.status.nowBrightness.load();
         const float autoB = juce::jmax (0.01f, proc.status.liveAutoBrightness.load());
         float target = -100.0f;
-        if (hf > 0.0f) target = juce::jlimit (-100.0f, 100.0f, std::log10 (hf / autoB) / 0.6f * 100.0f);
+        if (hf > 0.0f) target = juce::jlimit (-100.0f, 100.0f, std::log10 (hf / autoB) / kBrightnessDecades * 100.0f);
         const bool sounding = hf >= 0.0f;
         float next = level;
         if (! sounding) next = -100.0f;
         else if (target >= level || level < -99.0f) next = target;      // sube al instante
         else next = juce::jmax (target, level - 12.0f);                  // baja suave
         if (! sounding && level <= -99.0f) return;
-        if (std::abs (next - level) > 0.2f || (! sounding)) { level = sounding ? next : -100.0f; repaint(); }
+        if (std::abs (next - level) > 0.2f || (! sounding))
+        {
+            level = sounding ? next : -100.0f;
+            slider.getProperties().set ("meterPos", level > -99.0f ? slider.getPositionOfValue (level) : -1.0);
+            // marca del maximo reciente (como splitS), se sostiene ~1 s
+            const double nowMs = juce::Time::getMillisecondCounterHiRes();
+            if (level > peak || nowMs - peakTime > 1000.0) { peak = level; peakTime = nowMs; }
+            slider.getProperties().set ("meterPeak", peak > -99.0f ? slider.getPositionOfValue (peak) : -1.0);
+            slider.repaint();
+        }
     }
 
     UnityVocalProAudioProcessor& proc;
     std::unique_ptr<APVTS::SliderAttachment> attachment;
-    juce::Rectangle<float> meterArea;
-    float level = -100.0f;
+    float level = -100.0f, peak = -100.0f;
+    double peakTime = 0.0;
 };
 
 //==============================================================================
@@ -522,7 +508,11 @@ private:
 class WaveformView final : public juce::Component, private juce::Timer
 {
 public:
-    explicit WaveformView (UnityVocalProAudioProcessor& p) : proc (p) { startTimerHz (30); }
+    explicit WaveformView (UnityVocalProAudioProcessor& p) : proc (p)
+    {
+        history.fill ({ -150.0f, 0.0f });   // historial vacio = sin senal (no barras llenas)
+        startTimerHz (30);
+    }
 
     bool showLevel = true, showSilence = true, showS = true;
 

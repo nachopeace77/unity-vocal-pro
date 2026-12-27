@@ -80,7 +80,7 @@ int main (int argc, char** argv)
                     gPh.pos = (juce::int64) p; proc->processBlock (b2, m2);
                 }
                 if (juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_ADV", "0") == "1") proc->apvts.state.setProperty ("showAdvancedS", true, nullptr);
-                if (auto hv = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_HF", ""); hv.isNotEmpty()) { proc->status.nowBrightness = hv.getFloatValue(); proc->status.liveAutoBrightness = 0.256f; }
+                if (auto hv = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_HF", ""); hv.isNotEmpty()) { proc->status.nowBrightness = hv.getFloatValue(); proc->status.liveAutoBrightness = 0.134f; }
                 gEd.reset (proc->createEditor());
                 const int sw = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_W", "1280").getIntValue();
                 const int sh = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_H", "840").getIntValue();

@@ -11,6 +11,10 @@
 
 namespace uvp
 {
+/** Escala de lectura de bx_meter (Standard) y Peace Monitor (RMS Calibration por defecto):
+    el RMS se muestra +3.0103 dB (onda senoidal = su pico). La medicion es la misma; solo cambia la lectura. */
+constexpr float kAesRmsOffsetDb = 3.0103f;
+
 inline float gainToDb (double g, float floorDb = -150.0f) noexcept
 {
     return g > 0.0 ? std::max (floorDb, (float) (20.0 * std::log10 (g))) : floorDb;

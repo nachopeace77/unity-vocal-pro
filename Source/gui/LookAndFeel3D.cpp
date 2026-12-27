@@ -174,7 +174,43 @@ void LookAndFeel3D::drawLinearSlider (juce::Graphics& g, int x, int y, int w, in
     juce::Graphics::ScopedSaveState save (g);
     if (! s.isEnabled()) g.setOpacity (0.45f);
 
-    if (style == juce::Slider::LinearVertical)
+    if (style == juce::Slider::LinearVertical && props.contains ("meterPos"))
+    {
+        // barra Bright/Dark estilo splitS: el brillo de lo que suena llena la propia ranura,
+        // azul hasta el umbral (resto) y naranja por encima (S)
+        const auto slot = juce::Rectangle<float> (b.getCentreX() - 8, b.getY() + 4, 16, b.getHeight() - 8);
+        g.setColour (juce::Colour (0xff05080b));
+        g.fillRoundedRectangle (slot, 5.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.06f));
+        g.drawRoundedRectangle (slot.translated (0, 1), 5.0f, 1.0f);
+        const float mp = (float) (double) props["meterPos"];
+        if (mp >= 0.0f)
+        {
+            auto bar = slot.reduced (2.5f).withTop (juce::jlimit (slot.getY() + 2.5f, slot.getBottom() - 2.5f, b.getY() + mp));
+            auto restPart = bar.withTop (juce::jmax (bar.getY(), pos));
+            auto sPart = bar.withBottom (juce::jmax (bar.getY(), juce::jmin (bar.getBottom(), pos)));
+            g.setColour (blue.withAlpha (0.3f)); g.fillRoundedRectangle (restPart.expanded (2.0f), 4.0f);
+            g.setColour (blue); g.fillRoundedRectangle (restPart, 3.0f);
+            if (sPart.getHeight() > 0.5f)
+            {
+                g.setColour (amber.withAlpha (0.35f)); g.fillRoundedRectangle (sPart.expanded (2.0f), 4.0f);
+                g.setColour (amber); g.fillRoundedRectangle (sPart, 3.0f);
+            }
+        }
+        if (props.contains ("meterPeak"))
+        {
+            const float pk = (float) (double) props["meterPeak"];
+            if (pk >= 0.0f)
+            {
+                const float y = juce::jlimit (slot.getY() + 2.0f, slot.getBottom() - 4.0f, b.getY() + pk);
+                g.setColour (y < pos ? amber : blue);
+                g.fillRoundedRectangle (slot.getX() + 2.5f, y - 1.0f, slot.getWidth() - 5.0f, 2.0f, 1.0f);
+            }
+        }
+        // umbral: tirador fino (como splitS) para que la barra se vea por encima y por debajo
+        metalCap (juce::Rectangle<float> (b.getX() + 2, pos - 7, b.getWidth() - 4, 14), true, led);
+    }
+    else if (style == juce::Slider::LinearVertical)
     {
         const auto slot = juce::Rectangle<float> (b.getCentreX() - 3, b.getY() + 4, 6, b.getHeight() - 8);
         g.setColour (juce::Colour (0xff05080b));
