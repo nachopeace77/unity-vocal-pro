@@ -482,7 +482,8 @@ UnityVocalProAudioProcessorEditor::UnityVocalProAudioProcessorEditor (UnityVocal
 
     // ventana libre: se estira a lo ancho, a lo alto o a pantalla completa
     setResizable (true, true);
-    setResizeLimits (kWidth * 3 / 4, kHeight * 3 / 4, 7680, 4320);
+    // minimo bajo: el plugin se adapta siempre a la ventana que le de el DAW (Studio Pro da ventanas ARA angostas)
+    setResizeLimits (400, 280, 7680, 4320);
     setSize (kWidth * 4 / 5, kHeight * 4 / 5);
     startTimerHz (10);
 }

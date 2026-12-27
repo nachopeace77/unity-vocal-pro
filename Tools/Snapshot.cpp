@@ -80,7 +80,9 @@ int main (int argc, char** argv)
                     gPh.pos = (juce::int64) p; proc->processBlock (b2, m2);
                 }
                 gEd.reset (proc->createEditor());
-                gEd->setSize (UnityVocalProAudioProcessorEditor::kWidth, UnityVocalProAudioProcessorEditor::kHeight);
+                const int sw = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_W", "1280").getIntValue();
+                const int sh = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_H", "840").getIntValue();
+                gEd->setSize (sw, sh);
                 juce::Timer::callAfterDelay (1500, [=]
                 {
                     auto img = gEd->createComponentSnapshot (gEd->getLocalBounds(), true, gScale);
