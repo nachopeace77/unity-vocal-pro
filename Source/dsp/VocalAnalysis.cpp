@@ -28,7 +28,10 @@ float brightnessThresholdFor (float autoThreshold, float brightness) noexcept
 
 float flatnessThresholdFor (float tone) noexcept
 {
-    return 0.02f + 0.29f * juce::jlimit (0.0f, 1.0f, tone);   // 45 -> 0.15 (ajustado contra splitS)
+    // 45 -> 0.039 (ajustado contra splitS en 5 voces: principal, dobles y verso). Escala logaritmica:
+    // 0 -> 0.004 (casi todo cuenta como S) .. 100 -> 0.63 (solo S muy ruidosas).
+    // Antes era 0.02 + 0.29 x tone (45 -> 0.15): en dobles y coros botaba la mayoria de las S.
+    return 0.004f * std::pow (10.0f, 2.2f * juce::jlimit (0.0f, 1.0f, tone));
 }
 
 //==============================================================================
@@ -164,7 +167,9 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
                 int edge = peak;
                 while (edge < bins - 1 && hs[(size_t) edge] > 0.05f * hs[(size_t) peak]) ++edge;
                 const float edgeLog = lo + (hiV - lo) * ((float) edge + 0.5f) / bins;
-                f.autoBrightness = juce::jlimit (0.05f, 0.6f, 2.4f * std::pow (10.0f, edgeLog));
+                // tope 0.25: en tomas cortas o con poco silencio el grupo de las S se pega al de la voz,
+                // el borde se corre a la derecha y el umbral subia hasta 0.6 (se perdian 5 de cada 10 S)
+                f.autoBrightness = juce::jlimit (0.05f, 0.25f, 2.4f * std::pow (10.0f, edgeLog));
             }
         }
     }
