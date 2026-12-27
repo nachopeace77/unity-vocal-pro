@@ -16,7 +16,7 @@ UnityVocalProAudioProcessor::UnityVocalProAudioProcessor()
     pPeaks = p (ids::peaks); pSpeed = p (ids::speed); pSmooth = p (ids::smoothing); pRange = p (ids::maxRange);
     pBright = p (ids::brightness); pTone = p (ids::tone); pCross = p (ids::crossfade); pListenRest = p (ids::listenRest);
     pCeiling = p (ids::peakCeiling); pAtten = p (ids::attenuation); pFade = p (ids::fade); pProtect = p (ids::protection);
-    pAmbience = p (ids::keepAmbience); pHardCut = p (ids::hardCut); pCleanOn = p (ids::cleanOn); pClean = p (ids::cleanAmount);
+    pSilenceMode = p (ids::silenceMode); pCleanOn = p (ids::cleanOn); pClean = p (ids::cleanAmount);
     pRest = p (ids::restGain); pS = p (ids::sGain); pListen = p (ids::listenS);
 
     startTimerHz (10);
@@ -44,8 +44,11 @@ AnalysisSettings UnityVocalProAudioProcessor::readSettings() const
     s.attenuationDb = pAtten->load();
     s.fadeMs = pFade->load();
     s.protectionMs = pProtect->load();
-    s.keepAmbience = pAmbience->load() > 0.5f;
-    s.hardCut = pHardCut->load() > 0.5f;
+    {
+        const int sm = juce::roundToInt (pSilenceMode->load());
+        s.hardCut = sm >= 1;
+        s.keepAmbience = sm == 1;
+    }
     s.restGainDb = pRest->load();
     s.sGainDb = pS->load();
     s.brightness = pBright->load() / 100.0f;

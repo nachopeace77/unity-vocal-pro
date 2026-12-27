@@ -4,6 +4,7 @@
 
 #include "LookAndFeel3D.h"
 #include "../PluginProcessor.h"
+#include "Lang.h"
 
 namespace uvp
 {
@@ -69,6 +70,7 @@ public:
     }
 
     void setTooltip (const juce::String& t) { slider.setTooltip (t); }
+    void setLabel (const juce::String& t) { label = t; repaint(); }
 
     void paint (juce::Graphics& g) override
     {
@@ -112,6 +114,14 @@ public:
     }
 
     void resized() override { target.setBounds (getLocalBounds()); output.setBounds (getLocalBounds()); }
+    void applyLanguage()
+    {
+        target.setLabel (T ("OBJETIVO", "TARGET"));
+        output.setLabel (T ("SALIDA", "OUTPUT"));
+        target.setTooltip (T ("Objetivo: nivel RMS al que llega la voz (misma escala que bx_meter / Peace Monitor)",
+                              "Target: RMS level the vocal is brought to (same scale as bx_meter / Peace Monitor)"));
+        output.setTooltip (T ("Salida: con AUTO GAIN, sube o baja la voz ya emparejada", "Output: with AUTO GAIN on, raises or lowers the levelled vocal"));
+    }
 
     void paintOverChildren (juce::Graphics& g) override
     {
@@ -196,6 +206,7 @@ public:
 
     juce::Slider slider;
     juce::TextButton solo;
+    void setLabel (const juce::String& t, const juce::String& soloTip) { label = t; solo.setTooltip (soloTip); repaint(); }
 
 private:
     juce::String label;
@@ -401,6 +412,17 @@ public:
         auto r = getLocalBounds().reduced (4);
         const int w = r.getWidth() / juce::jmax (1, buttons.size());
         for (auto* b : buttons) b->setBounds (r.removeFromLeft (w));
+    }
+
+    void setTooltip (const juce::String& t) { for (auto* b : buttons) b->setTooltip (t); }
+    void setLabels (const juce::StringArray& labels)
+    {
+        for (int i = 0; i < buttons.size() && i < labels.size(); ++i) buttons[i]->setButtonText (labels[i]);
+    }
+    /** Opcion apagada en gris (por ejemplo ARA cuando el plugin esta como insert). */
+    void setItemEnabled (int index, bool on)
+    {
+        if (auto* b = buttons[index]) { b->setEnabled (on); b->setAlpha (on ? 1.0f : 0.35f); }
     }
 
 private:

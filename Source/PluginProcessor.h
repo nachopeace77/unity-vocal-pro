@@ -126,7 +126,7 @@ private:
     std::atomic<float>* pPeaks = nullptr; std::atomic<float>* pSpeed = nullptr; std::atomic<float>* pSmooth = nullptr; std::atomic<float>* pRange = nullptr;
     std::atomic<float>* pBright = nullptr; std::atomic<float>* pTone = nullptr; std::atomic<float>* pCross = nullptr; std::atomic<float>* pListenRest = nullptr;
     std::atomic<float>* pCeiling = nullptr; std::atomic<float>* pAtten = nullptr; std::atomic<float>* pFade = nullptr; std::atomic<float>* pProtect = nullptr;
-    std::atomic<float>* pAmbience = nullptr; std::atomic<float>* pHardCut = nullptr; std::atomic<float>* pCleanOn = nullptr; std::atomic<float>* pClean = nullptr;
+    std::atomic<float>* pSilenceMode = nullptr; std::atomic<float>* pCleanOn = nullptr; std::atomic<float>* pClean = nullptr;
     std::atomic<float>* pRest = nullptr; std::atomic<float>* pS = nullptr; std::atomic<float>* pListen = nullptr;
 
     double currentSampleRate = 48000.0;

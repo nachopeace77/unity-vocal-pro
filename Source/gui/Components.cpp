@@ -96,16 +96,16 @@ void WaveformView::paintContent (juce::Graphics& g)
         g.setColour (mint);
         g.strokePath (gainPath, juce::PathStrokeType (2.2f));
         g.setColour (muted);
-        drawSpaced (g, "LIVE  " + juce::String::fromUTF8 ("\xc2\xb7") + "  HISTORIAL EN TIEMPO REAL", { r.getX() + 12, r.getY() + 8, 400, 16 }, f.label (11.0f), 2.0f, juce::Justification::centredLeft);
+        drawSpaced (g, "LIVE  " + juce::String::fromUTF8 ("\xc2\xb7") + "  " + T ("HISTORIAL EN TIEMPO REAL", "REAL-TIME HISTORY"), { r.getX() + 12, r.getY() + 8, 400, 16 }, f.label (11.0f), 2.0f, juce::Justification::centredLeft);
         return;
     }
 
     if (data == nullptr || data->peakDb.empty())
     {
-        if (state == UnityVocalProAudioProcessor::stateAnalysing)        centredMessage ("Analizando la pista...", "Esto toma solo unos segundos");
-        else if (state == UnityVocalProAudioProcessor::stateCapturing)   centredMessage ("Escuchando la pista", "Reproduce toda la voz y luego pulsa ANALIZAR PISTA otra vez");
-        else if (state == UnityVocalProAudioProcessor::stateAraWaiting)  centredMessage ("ARA conectado", "Coloca o selecciona la region de voz en la pista");
-        else                                                              centredMessage ("Sin pista analizada", "ARA: abre el plugin como extension ARA.  Transfer: pulsa ANALIZAR PISTA y dale Play.");
+        if (state == UnityVocalProAudioProcessor::stateAnalysing)        centredMessage (T ("Analizando la pista...", "Analysing the track..."), T ("Esto toma solo unos segundos", "This only takes a few seconds"));
+        else if (state == UnityVocalProAudioProcessor::stateCapturing)   centredMessage (T ("Escuchando la pista", "Listening to the track"), T ("Reproduce toda la voz y luego pulsa DETENER Y ANALIZAR", "Play the whole vocal, then press STOP & ANALYSE"));
+        else if (state == UnityVocalProAudioProcessor::stateAraWaiting)  centredMessage (T ("ARA conectado", "ARA connected"), T ("Coloca o selecciona la region de voz en la pista", "Place or select the vocal region on the track"));
+        else                                                              centredMessage (T ("Sin pista analizada", "No track analysed"), T ("ARA: pon el plugin sobre el evento de audio.  Transfer: pulsa ANALIZAR PISTA y dale Play.", "ARA: drop the plugin on the audio event.  Transfer: press ANALYSE TRACK and hit Play."));
         return;
     }
 
@@ -174,8 +174,8 @@ void WaveformView::paintContent (juce::Graphics& g)
         juce::Path dashed; juce::PathStrokeType (1.0f).createDashedStroke (dashed, line, dash, 2);
         g.setColour (text.withAlpha (0.55f));
         g.fillPath (dashed);
-        const auto tag = juce::String ("ENTRADA ") + juce::String (d.inputDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92"))
-                       + juce::String::fromUTF8 ("  \xe2\x86\x92  ") + "SALIDA " + juce::String (d.outputDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB RMS";
+        const auto tag = T ("ENTRADA ", "INPUT ") + juce::String (d.inputDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92"))
+                       + juce::String::fromUTF8 ("  \xe2\x86\x92  ") + T ("SALIDA ", "OUTPUT ") + juce::String (d.outputDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB RMS";
         auto tagR = juce::Rectangle<float> (plot.getRight() - 262, r.getBottom() - 28, 258, 18);
         g.setColour (well.withAlpha (0.85f));
         g.fillRoundedRectangle (tagR, 4.0f);
@@ -228,8 +228,8 @@ void WaveformView::paintContent (juce::Graphics& g)
         }
         if (bestC >= 0)
         {
-            juce::String t = "RUIDO " + juce::String (d.silenceDb, 0).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB";
-            if (d.cleanOn) t << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  LIMPIO";
+            juce::String t = T ("RUIDO ", "NOISE ") + juce::String (d.silenceDb, 0).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB";
+            if (d.cleanOn) t << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  " << T ("LIMPIO", "CLEAN");
             const auto font = f.label (10.5f);
             juce::GlyphArrangement ga; ga.addLineOfText (font, t, 0, 0);
             const float w = ga.getBoundingBox (0, -1, true).getWidth() + 2.0f * (float) t.length() + 14.0f;

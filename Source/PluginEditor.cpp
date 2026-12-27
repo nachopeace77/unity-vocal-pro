@@ -182,8 +182,7 @@ public:
           brightness (p),
           rest (p.apvts, ids::restGain, ids::listenRest, "RESTO", mint),
           sFader (p.apvts, ids::sGain, ids::listenS, "S", amber),
-          ambience (p.apvts, ids::keepAmbience, "Mantener ambiente de sala"),
-          hardCut (p.apvts, ids::hardCut, juce::String::fromUTF8 ("Corte total (\xe2\x88\x92\xe2\x88\x9e)")),
+          silenceMode (p.apvts, ids::silenceMode, { "SUAVE", "CORTE + AMBIENTE", "CORTE TOTAL" }, 10.5f),
           cleanSwitch (p.apvts, ids::cleanOn, {})
     {
         logo = juce::ImageCache::getFromMemory (BinaryData::unityonda_png, BinaryData::unityonda_pngSize);
@@ -191,24 +190,19 @@ public:
         for (auto* c : std::initializer_list<juce::Component*> { &mode, &latency, &wave, &meters, &levelBar, &mainKnob,
                                                                  &amount, &speed, &peaks, &ceiling, &atten, &fade, &protect,
                                                                  &tone, &crossfade, &brightness, &rest, &sFader,
-                                                                 &ambience, &hardCut, &cleanSwitch })
+                                                                 &silenceMode, &cleanSwitch })
             addAndMakeVisible (c);
 
-        amount.setTooltip ("Cantidad: cuanto se emparejan las partes altas y bajas. 100% = muy parejo; 50% = conserva mas dinamica");
-        speed.setTooltip ("Velocidad: que tan rapido sigue los cambios de la voz (rapido = palabra por palabra, lento = por frases)");
-        peaks.setTooltip ("Picos: frena los gritos y golpes que todavia sobresalen, solo con ganancia");
-        ceiling.setTooltip ("Techo de picos: si un pico pasaria de aqui, baja la ganancia en ese momento (no es un limitador)");
-        tone.setTooltip ("Tone/Noise: que tan 'ruidosa' tiene que ser una S para detectarla (como splitS)");
-        crossfade.setTooltip ("Crossfade: fundido de cada S, en milisegundos (splitS usa 5 ms)");
-
-        // ---- preset, A/B y bypass
-        preset.addItemList (UnityVocalProAudioProcessor::getFactoryPresetNames(), 1);
-        preset.setTextWhenNothingSelected ("Personalizado");
-        preset.onChange = [this] { proc.loadFactoryPreset (preset.getSelectedId() - 1); };
-        addAndMakeVisible (preset);
+        // ---- idioma: el de la computadora (espanol si Windows / macOS esta en espanol; si no, ingles)
+        {
+            // idioma de la interfaz de Windows / macOS; la variable UVP_LANG (es / en) lo puede forzar
+            auto lang = juce::SystemStats::getEnvironmentVariable ("UVP_LANG", {});
+            if (lang.isEmpty()) lang = juce::SystemStats::getDisplayLanguage();
+            if (lang.isEmpty()) lang = juce::SystemStats::getUserLanguage();
+            uiLanguage() = lang.trim().toLowerCase().startsWith ("es") ? 0 : 1;
+        }
 
         abButton.setButtonText ("A | B");
-        abButton.setTooltip ("Compara dos ajustes: guarda el actual y cambia al otro");
         abButton.onClick = [this]
         {
             proc.switchAB();
@@ -241,7 +235,6 @@ public:
         LookAndFeel3D::setStyle (autoGain, "chip");
         autoGain.getProperties().set ("fontSize", 11.0f);
         autoGain.setClickingTogglesState (true);
-        autoGain.setTooltip ("AUTO GAIN: la voz sale al mismo volumen con que entra (solo se empareja). La perilla grande pasa a ser SALIDA.");
         addAndMakeVisible (autoGain);
         autoGainAttachment = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, ids::autoGain, autoGain);
 
@@ -263,6 +256,53 @@ public:
         analyse.getProperties().set ("fontSize", 13.0f);
         analyse.onClick = [this] { proc.analyseButtonPressed(); };
         addAndMakeVisible (analyse);
+
+        applyLanguage();
+    }
+
+    void applyLanguage()
+    {
+        amount.setLabel (T ("CANTIDAD", "AMOUNT"));
+        speed.setLabel (T ("VELOCIDAD", "SPEED"));
+        peaks.setLabel (T ("PICOS", "PEAKS"));
+        ceiling.setLabel (T ("TECHO DE PICOS", "PEAK CEILING"));
+        atten.setLabel (T ("ATENUACI\xc3\x93N", "ATTENUATION"));
+        fade.setLabel (T ("FUNDIDO", "FADE"));
+        protect.setLabel (T ("PROTECCI\xc3\x93N", "PROTECTION"));
+        tone.setLabel ("TONE / NOISE");
+        crossfade.setLabel ("CROSSFADE");
+        mainKnob.applyLanguage();
+        rest.setLabel (T ("RESTO", "REST"), T ("Solo: escucha solo el resto (sin las S)", "Solo: listen to the rest only (no S)"));
+        sFader.setLabel ("S", T ("Solo: escucha solo las S que se detectaron", "Solo: listen to the detected S only"));
+        latency.setLabels ({ T ("MEZCLA", "MIX"), T ("GRABACI\xc3\x93N", "RECORD") });
+        silenceMode.setLabels ({ T ("SUAVE", "SOFT"), T ("CORTE + AMBIENTE", "CUT + ROOM"), T ("CORTE TOTAL", "FULL CUT") });
+        chipLevel.setButtonText (T ("NIVEL", "LEVEL"));
+        chipSilence.setButtonText (T ("SILENCIOS", "SILENCE"));
+
+        amount.setTooltip (T ("Cantidad: cuanto se emparejan las partes altas y bajas. 100% = muy parejo; 50% = conserva mas dinamica",
+                              "Amount: how much loud and quiet parts are evened out. 100% = very even; 50% = keeps more dynamics"));
+        speed.setTooltip (T ("Velocidad: que tan rapido sigue los cambios de la voz (rapido = palabra por palabra, lento = por frases)",
+                             "Speed: how fast it follows the vocal (fast = word by word, slow = phrase by phrase)"));
+        peaks.setTooltip (T ("Picos: baja los gritos y silabas que todavia sobresalen, solo con ganancia",
+                             "Peaks: pulls down shouts and syllables that still stick out, gain only"));
+        ceiling.setTooltip (T ("Techo de picos: si un pico pasaria de aqui, baja la ganancia en ese momento (no es un limitador)",
+                               "Peak ceiling: if a peak would go over this, the gain dips right there (not a limiter)"));
+        atten.setTooltip (T ("Atenuacion: cuanto bajan los silencios en modo SUAVE", "Attenuation: how much silences drop in SOFT mode"));
+        fade.setTooltip (T ("Fundido: que tan suave entra y sale la bajada de los silencios", "Fade: how smoothly the silence dip goes in and out"));
+        protect.setTooltip (T ("Proteccion: margen antes y despues de la voz que nunca se baja", "Protection: margin before and after the vocal that is never lowered"));
+        tone.setTooltip (T ("Tone/Noise: que tan 'ruidosa' tiene que ser una S para detectarla (como splitS)",
+                            "Tone/Noise: how noisy a sound must be to count as S (like splitS)"));
+        crossfade.setTooltip (T ("Crossfade: fundido de cada S, en milisegundos (splitS usa 5 ms)", "Crossfade: fade of each S, in milliseconds (splitS uses 5 ms)"));
+        silenceMode.setTooltip (T ("Silencios: SUAVE baja lo que marca Atenuacion. CORTE + AMBIENTE baja a -30 dB y deja un aire de la sala. CORTE TOTAL los deja mudos.",
+                                   "Silence: SOFT drops by the Attenuation amount. CUT + ROOM drops to -30 dB keeping some room air. FULL CUT mutes them."));
+        abButton.setTooltip (T ("Compara dos ajustes: guarda el actual y cambia al otro", "Compare two settings: stores the current one and switches"));
+        autoGain.setTooltip (T ("AUTO GAIN: la voz sale al mismo volumen con que entra (solo se empareja). La perilla grande pasa a ser SALIDA.",
+                                "AUTO GAIN: the vocal leaves at the same level it came in (only evened out). The big knob becomes OUTPUT."));
+        levelBar.repaint();
+        wave.invalidate();
+        lastAnalyseText = {};
+        refresh();
+        repaint();
     }
 
     void paint (juce::Graphics& g) override
@@ -312,21 +352,10 @@ public:
             sig.draw (g);
         }
 
-        // marco 3D del selector de presets
-        {
-            auto face = presetFrame;
-            g.setColour (juce::Colour (0xff05080b)); g.fillRoundedRectangle (face.translated (0, 3), 9.0f);
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff18222e), 0, face.getY(), juce::Colour (0xff111922), 0, face.getBottom(), false));
-            g.fillRoundedRectangle (face, 9.0f);
-            g.setColour (juce::Colour (0xff243242)); g.drawRoundedRectangle (face, 9.0f, 1.0f);
-            g.setColour (muted);
-            drawSpaced (g, "PRESET", face.withWidth (70).withTrimmedLeft (12), f.label (11.0f), 2.0f, juce::Justification::centredLeft);
-        }
-
         // ---- panel del editor de onda
         drawModule (g, wavePanel, {}, {}, {});
         g.setColour (muted);
-        drawSpaced (g, "PISTA  " + dot + "  LEAD VOX", { wavePanel.getX() + 14, wavePanel.getY() + 12, 140, 26 }, f.label (13.0f), 3.0f, juce::Justification::centredLeft);
+        drawSpaced (g, T ("PISTA", "TRACK") + "  " + dot + "  LEAD VOX", { wavePanel.getX() + 14, wavePanel.getY() + 12, 140, 26 }, f.label (13.0f), 3.0f, juce::Justification::centredLeft);
         g.setColour (dim);
         g.setFont (f.number (11.0f));
         g.drawText (trackInfo, juce::Rectangle<float> (wavePanel.getX() + 158, wavePanel.getY() + 12, 220, 26), juce::Justification::centredLeft);
@@ -340,11 +369,12 @@ public:
         if (! latency.isVisible())
         {
             float lx = wavePanel.getRight() - 14.0f;
-            const std::pair<const char*, juce::Colour> items[] = { { "Ganancia", mint }, { "Silencio suave", silence }, { "S", amber }, { "Voz", cyan } };
+            const std::pair<juce::String, juce::Colour> items[] = { { T ("Ganancia", "Gain"), mint }, { T ("Silencio suave", "Soft silence"), silence }, { "S", amber }, { T ("Voz", "Vocal"), cyan } };
             g.setFont (f.ui (11.5f));
             for (auto& it : items)
             {
                 const juce::String name = it.first;
+                const bool isGain = it.second == mint;
                 juce::GlyphArrangement lg; lg.addLineOfText (g.getCurrentFont(), name, 0, 0);
                 const float tw = lg.getBoundingBox (0, -1, true).getWidth();
                 lx -= tw;
@@ -352,25 +382,27 @@ public:
                 g.drawText (name, juce::Rectangle<float> (lx, wavePanel.getY() + 16, tw + 2, 24), juce::Justification::centredLeft);
                 lx -= 20.0f;
                 g.setColour (it.second);
-                g.fillRoundedRectangle (lx, wavePanel.getY() + (name == "Ganancia" ? 27.0f : 26.5f), 14.0f, name == "Ganancia" ? 2.0f : 3.0f, 1.5f);
+                g.fillRoundedRectangle (lx, wavePanel.getY() + (isGain ? 27.0f : 26.5f), 14.0f, isGain ? 2.0f : 3.0f, 1.5f);
                 lx -= 12.0f;
             }
         }
 
         // ---- modulos
-        drawModule (g, levelPanel, mint, "NIVEL", "solo ganancia");
-        drawModule (g, gatePanel, blue, "SILENCIOS Y RUIDO", {});
+        drawModule (g, levelPanel, mint, T ("NIVEL", "LEVEL"), T ("solo ganancia", "gain only"));
+        drawModule (g, gatePanel, blue, T ("SILENCIOS Y RUIDO", "SILENCE & NOISE"), {});
         g.setColour (dim); g.setFont (f.ui (12.0f));
-        g.drawText ("huella de ruido: auto", juce::Rectangle<float> (gatePanel.getX(), gatePanel.getY() + 14, gatePanel.getWidth() - 18, 18), juce::Justification::centredRight);
-        drawModule (g, sibPanel, amber, "S " + dot + " SIBILANCIAS", "auto");
+        g.drawText (T ("huella de ruido: auto", "noise print: auto"), juce::Rectangle<float> (gatePanel.getX(), gatePanel.getY() + 14, gatePanel.getWidth() - 18, 18), juce::Justification::centredRight);
+        drawModule (g, sibPanel, amber, "S " + dot + " " + T ("SIBILANCIAS", "SIBILANCE"), "auto");
+        g.setColour (textSoft);
+        drawSpaced (g, T ("SILENCIOS", "SILENCES"), { gatePanel.getX() + 18 + (gatePanel.getWidth() - 373) * 0.5f, silenceLabelY, 200, 16 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
 
         // caja de limpieza
         g.setColour (juce::Colour (0xff0a1016)); g.fillRoundedRectangle (cleanBox, 10.0f);
         g.setColour (borderLo); g.drawRoundedRectangle (cleanBox, 10.0f, 1.0f);
         g.setColour (textSoft);
-        drawSpaced (g, "LIMPIEZA DE SALA", { cleanBox.getX() + 12, cleanBox.getY() + 8, 160, 18 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
+        drawSpaced (g, T ("LIMPIEZA DE SALA", "ROOM CLEANUP"), { cleanBox.getX() + 12, cleanBox.getY() + 8, 160, 18 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
         g.setColour (dim); g.setFont (f.ui (11.0f));
-        g.drawText ("tipo NS", juce::Rectangle<float> (cleanBox.getX() + 152, cleanBox.getY() + 8, 60, 18), juce::Justification::centredLeft);
+        g.drawText (T ("tipo NS", "NS style"), juce::Rectangle<float> (cleanBox.getX() + 152, cleanBox.getY() + 8, 60, 18), juce::Justification::centredLeft);
         g.setColour (mint); g.setFont (f.number (12.0f));
         g.drawText (juce::String (juce::roundToInt (cleanFader.getValue())) + "%", juce::Rectangle<float> (cleanBox.getRight() - 104, cleanBox.getY() + 8, 52, 18), juce::Justification::centredRight);
 
@@ -379,17 +411,32 @@ public:
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xff0c131b), 0, fy, juce::Colour (0xff0a1016), 0, H, false));
         g.fillRect (0.0f, fy, W, 64.0f);
         g.setColour (borderLo); g.drawHorizontalLine ((int) fy, 0, W);
-        g.setColour (text);
-        drawSpaced (g, "UNITY", { 24, fy + 21, 70, 24 }, f.brand (14.0f), 3.0f, juce::Justification::centredLeft);
-        g.setColour (mint);
-        drawSpaced (g, "VOCAL PRO", { 90, fy + 21, 110, 24 }, f.brand (14.0f), 3.0f, juce::Justification::centredLeft);
-        g.setColour (dim); g.setFont (f.number (11.0f));
-        g.drawText ("v" + juce::String (JucePlugin_VersionString), juce::Rectangle<float> (206, fy + 21, 60, 24), juce::Justification::centredLeft);
-        g.setColour (muted); g.setFont (f.ui (13.0f));
-        g.drawText ("Ganancia pura " + dot + " Sin compresi" + juce::String::fromUTF8 ("\xc3\xb3") + "n " + dot + " Sin limitaci" + juce::String::fromUTF8 ("\xc3\xb3") + "n",
-                    juce::Rectangle<float> (278, fy + 21, 440, 24), juce::Justification::centredLeft);
+        // izquierda: la marca del fabricante; derecha: el producto y su version
         g.setColour (textSoft);
-        drawSpaced (g, "PEACE AUDIO LABS", { W - 196, fy + 21, 172, 24 }, f.heavy (13.0f), 3.0f, juce::Justification::centredRight);
+        drawSpaced (g, "PEACE AUDIO LABS", { 24, fy + 21, 200, 24 }, f.heavy (13.0f), 3.0f, juce::Justification::centredLeft);
+        g.setColour (muted); g.setFont (f.ui (12.5f));
+        g.drawText (T ("Ganancia pura", "Pure gain") + " " + dot + " " + T ("Sin compresi\xc3\xb3n", "No compression") + " " + dot + " " + T ("Sin limitaci\xc3\xb3n", "No limiting"),
+                    juce::Rectangle<float> (222, fy + 21, 380, 24), juce::Justification::centredLeft);
+        {
+            const auto bf = f.brand (14.0f);
+            const juce::String ver = "v" + juce::String (JucePlugin_VersionString);
+            g.setFont (f.number (11.0f));
+            const float vw = 46.0f;
+            juce::GlyphArrangement gv; gv.addLineOfText (bf, "VOCAL PRO", 0, 0);
+            for (int i = 0; i < gv.getNumGlyphs(); ++i) gv.getGlyph (i).moveBy (1.5f * (float) i, 0);
+            const float w2 = gv.getBoundingBox (0, -1, true).getWidth();
+            juce::GlyphArrangement gu; gu.addLineOfText (bf, "UNITY", 0, 0);
+            for (int i = 0; i < gu.getNumGlyphs(); ++i) gu.getGlyph (i).moveBy (1.5f * (float) i, 0);
+            const float w1 = gu.getBoundingBox (0, -1, true).getWidth();
+            const float right = W - 24.0f, base = fy + 38.0f;
+            const float xv = right - vw, x2 = xv - 8.0f - w2, x1 = x2 - 7.0f - w1;
+            gu.moveRangeOfGlyphs (0, -1, x1, base); g.setColour (text); gu.draw (g);
+            gv.moveRangeOfGlyphs (0, -1, x2, base);
+            juce::Path vp; gv.createPath (vp);
+            g.setGradientFill (brandGradient (x2, 0, x2 + w2, 0)); g.fillPath (vp);
+            g.setColour (dim);
+            g.drawText (ver, juce::Rectangle<float> (xv, fy + 21, vw, 24), juce::Justification::centredRight);
+        }
     }
 
     void resized() override
@@ -400,8 +447,7 @@ public:
         mode.setBounds (W / 2 - 236, 16, 260, 40);
         power.setBounds (W - 240, 16, 42, 44);
         abButton.setBounds (W - 316, 16, 66, 44);
-        presetFrame = { (float) W - 566, 16, 238, 40 };
-        preset.setBounds ((int) presetFrame.getX() + 72, 16, (int) presetFrame.getWidth() - 78, 40);
+        presetFrame = { (float) W - 330, 16, 0, 40 };
         // si no cabe todo en una fila (ventana angosta), el selector de modo se corre a la izquierda
         if (mode.getRight() > (int) presetFrame.getX() - 12) mode.setBounds ((int) presetFrame.getX() - 272, 16, 260, 40);
 
@@ -437,8 +483,8 @@ public:
         cleanBox = { (float) G.x + 18, (float) y0 + 162, 337, 72 };
         cleanSwitch.setBounds (G.x + 312, y0 + 168, 40, 22);
         cleanFader.setBounds (G.x + 28, y0 + 198, 317, 28);
-        ambience.setBounds (G.x + 18, y0 + 246, 337, 24);
-        hardCut.setBounds (G.x + 18, y0 + 278, 337, 24);
+        silenceLabelY = (float) y0 + 244;
+        silenceMode.setBounds (G.x + 18, y0 + 264, 337, 36);
 
         gear.setBounds ((int) sibPanel.getRight() - 46, y0 + 10, 30, 28);
         const bool adv = gear.getToggleState();
@@ -461,7 +507,7 @@ public:
             sFader.setBounds (gx + 178, y0 + 44, 64, 270);
         }
 
-        analyse.setBounds (W - 448, H - footerH + 10, 220, 46);
+        analyse.setBounds (W - 500, H - footerH + 10, 220, 46);
     }
 
     void refresh()
@@ -472,21 +518,51 @@ public:
         const int st = s.state.load();
         const double fs = proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0;
 
+        // pestañas de modo: como Evento FX (ARA) solo vale ARA; como insert, ARA queda apagado en gris
+        mode.setItemEnabled (0, bound);
+        mode.setItemEnabled (1, ! bound);
+        mode.setItemEnabled (2, ! bound);
+        if ((int) bound != lastBound)
+        {
+            lastBound = (int) bound;
+            if (auto* mp = proc.apvts.getParameter (ids::mode))
+            {
+                if (bound && m != Mode::ara)       mp->setValueNotifyingHost (mp->convertTo0to1 (0.0f));
+                else if (! bound && m == Mode::ara) mp->setValueNotifyingHost (mp->convertTo0to1 (2.0f));
+            }
+        }
+
         juce::String info;
-        if (auto d = proc.getDisplayData(); d != nullptr && st != UnityVocalProAudioProcessor::stateLive)
+        const auto d = proc.getDisplayData();
+        if (d != nullptr && st != UnityVocalProAudioProcessor::stateLive)
             info << (int) d->durationSec / 60 << ":" << juce::String ((int) d->durationSec % 60).paddedLeft ('0', 2) << "  " << dot << "  ";
         info << juce::String (fs / 1000.0, 1) << " kHz  " << dot << "  "
-             << (bound ? "ARA" : (m == Mode::transfer ? "Transfer" : (m == Mode::live ? "Live" : "Live (DAW sin ARA)")));
+             << (bound ? "ARA" : (m == Mode::transfer ? "Transfer" : "Live"));
         const int latS = s.latencySamples.load();
-        const auto lat = "LATENCIA " + juce::String (1000.0 * latS / fs, latS == 0 ? 0 : 1) + " ms";
+        const auto lat = T ("LATENCIA ", "LATENCY ") + juce::String (1000.0 * latS / fs, latS == 0 ? 0 : 1) + " ms";
 
         const bool liveVisible = ! bound && m != Mode::transfer;
         latency.setVisible (liveVisible);
 
-        juce::String an = "ANALIZAR PISTA";
-        if (! bound && m == Mode::transfer && st == UnityVocalProAudioProcessor::stateCapturing) an = "DETENER Y ANALIZAR";
-        else if (liveVisible) an = "REAPRENDER";
+        // Atenuacion solo trabaja en SUAVE: en los cortes se ve apagada
+        {
+            const bool soft = juce::roundToInt (proc.apvts.getRawParameterValue (ids::silenceMode)->load()) == 0;
+            if (soft != atten.isEnabled()) { atten.setEnabled (soft); atten.setAlpha (soft ? 1.0f : 0.35f); }
+        }
+
+        // boton principal: en ARA el analisis es automatico, el boton queda apagado salvo que haga falta
+        juce::String an = T ("ANALIZAR PISTA", "ANALYSE TRACK");
+        bool enabled = true;
+        if (bound)
+        {
+            if (st == UnityVocalProAudioProcessor::stateAnalysing)        { an = T ("ANALIZANDO...", "ANALYSING..."); enabled = false; }
+            else if (d != nullptr && ! d->peakDb.empty())                 { an = T ("ANALIZADO", "ANALYSED"); enabled = false; }
+            else                                                           { an = T ("ANALIZAR", "ANALYSE"); }
+        }
+        else if (m == Mode::transfer && st == UnityVocalProAudioProcessor::stateCapturing) an = T ("DETENER Y ANALIZAR", "STOP & ANALYSE");
+        else if (liveVisible) an = T ("REAPRENDER", "RELEARN");
         if (an != analyse.getButtonText()) analyse.setButtonText (an);
+        if (enabled != analyse.isEnabled()) { analyse.setEnabled (enabled); analyse.setAlpha (enabled ? 1.0f : 0.4f); }
 
         if (latency.isVisible() != lastLiveVisible) { lastLiveVisible = latency.isVisible(); repaint (wavePanel.withHeight (50).toNearestInt()); }
         if (info != trackInfo || lat != latencyText)
@@ -500,7 +576,6 @@ private:
     UnityVocalProAudioProcessor& proc;
     juce::Image logo;
     SegmentedChoice mode, latency;
-    juce::ComboBox preset;
     juce::TextButton abButton;
     PowerButton power;
     std::unique_ptr<APVTS::ButtonAttachment> powerAttachment;
@@ -515,7 +590,10 @@ private:
     KnobControl amount, speed, peaks, ceiling, atten, fade, protect, tone, crossfade;
     BrightnessSlider brightness;
     SoloFader rest, sFader;
-    SwitchControl ambience, hardCut, cleanSwitch;
+    SegmentedChoice silenceMode;
+    SwitchControl cleanSwitch;
+    float silenceLabelY = 0.0f;
+    juce::String lastAnalyseText;
     juce::Slider cleanFader;
     std::unique_ptr<APVTS::SliderAttachment> cleanAttachment;
     juce::TextButton analyse;
@@ -524,6 +602,7 @@ private:
     juce::Rectangle<float> wavePanel, levelPanel, gatePanel, sibPanel, cleanBox, presetFrame;
     juce::String trackInfo, latencyText;
     bool lastLiveVisible = false;
+    int lastBound = -1;
 };
 
 //==============================================================================

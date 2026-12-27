@@ -32,8 +32,7 @@ namespace ids
     inline constexpr const char* attenuation  = "attenuation";
     inline constexpr const char* fade         = "fade";
     inline constexpr const char* protection   = "protection";
-    inline constexpr const char* keepAmbience = "keepAmbience";
-    inline constexpr const char* hardCut      = "hardCut";
+    inline constexpr const char* silenceMode  = "silenceMode";   // 0 suave (Atenuacion), 1 corte + ambiente (-30 dB), 2 corte total
     inline constexpr const char* cleanOn      = "cleanOn";
     inline constexpr const char* cleanAmount  = "cleanAmount";
 
@@ -100,8 +99,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         NormalisableRange<float> (5.0f, 250.0f, 1.0f, 0.5f), 60.0f, attr (ms)));
     gate->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::protection, 1 }, "Proteccion",
         NormalisableRange<float> (0.0f, 250.0f, 1.0f, 0.5f), 80.0f, attr (ms)));
-    gate->addChild (std::make_unique<AudioParameterBool> (ParameterID { ids::keepAmbience, 1 }, "Mantener ambiente", true));
-    gate->addChild (std::make_unique<AudioParameterBool> (ParameterID { ids::hardCut, 1 }, "Corte total", false));
+    gate->addChild (std::make_unique<AudioParameterChoice> (ParameterID { ids::silenceMode, 1 }, "Silencios", StringArray { "Suave", "Corte + ambiente", "Corte total" }, 0));
     gate->addChild (std::make_unique<AudioParameterBool> (ParameterID { ids::cleanOn, 1 }, "Limpieza de sala", false));
     gate->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::cleanAmount, 1 }, "Limpieza (cantidad)",
         NormalisableRange<float> (0.0f, 100.0f, 1.0f), 35.0f, attr (pct)));
