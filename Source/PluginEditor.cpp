@@ -240,15 +240,44 @@ public:
         // ---- panel del editor de onda
         drawModule (g, wavePanel, {}, {}, {});
         g.setColour (muted);
-        drawSpaced (g, "PISTA  " + dot + "  VOZ", { wavePanel.getX() + 14, wavePanel.getY() + 12, 130, 26 }, f.label (13.0f), 3.0f, juce::Justification::centredLeft);
+        drawSpaced (g, "PISTA  " + dot + "  LEAD VOX", { wavePanel.getX() + 14, wavePanel.getY() + 12, 140, 26 }, f.label (13.0f), 3.0f, juce::Justification::centredLeft);
         g.setColour (dim);
         g.setFont (f.number (11.0f));
-        g.drawText (trackInfo, juce::Rectangle<float> (wavePanel.getX() + 150, wavePanel.getY() + 12, 250, 26), juce::Justification::centredLeft);
-        auto badge = juce::Rectangle<float> (wavePanel.getX() + 404, wavePanel.getY() + 15, 124, 20);
+        g.drawText (trackInfo, juce::Rectangle<float> (wavePanel.getX() + 158, wavePanel.getY() + 12, 220, 26), juce::Justification::centredLeft);
+        auto badge = juce::Rectangle<float> (wavePanel.getX() + 384, wavePanel.getY() + 15, 118, 20);
         g.setColour (juce::Colour (0xff0e2128)); g.fillRoundedRectangle (badge, 5.0f);
         g.setColour (juce::Colour (0xff22434d)); g.drawRoundedRectangle (badge, 5.0f, 1.0f);
         g.setColour (mint); g.setFont (f.number (10.5f));
         g.drawText (latencyText, badge, juce::Justification::centred);
+
+        // leyenda (en Live su lugar lo ocupa el selector Mezcla / Grabacion)
+        if (! latency.isVisible())
+        {
+            float lx = 1082.0f;
+            const std::pair<const char*, juce::Colour> items[] = { { "Objetivo", text }, { "Ganancia", mint }, { "Silencio suave", silence }, { "S", amber }, { "Voz", cyan } };
+            g.setFont (f.ui (11.5f));
+            for (auto& it : items)
+            {
+                const juce::String name = it.first;
+                juce::GlyphArrangement lg; lg.addLineOfText (g.getCurrentFont(), name, 0, 0);
+                const float tw = lg.getBoundingBox (0, -1, true).getWidth();
+                lx -= tw;
+                g.setColour (muted);
+                g.drawText (name, juce::Rectangle<float> (lx, 104, tw + 2, 24), juce::Justification::centredLeft);
+                lx -= 20.0f;
+                if (name == "Objetivo")
+                {
+                    g.setColour (it.second);
+                    for (int k = 0; k < 3; ++k) g.fillRect (lx + (float) k * 5.5f, 115.0f, 3.5f, 2.0f);
+                }
+                else
+                {
+                    g.setColour (it.second);
+                    g.fillRoundedRectangle (lx, name == "Ganancia" ? 115.0f : 114.5f, 14.0f, name == "Ganancia" ? 2.0f : 3.0f, 1.5f);
+                }
+                lx -= 12.0f;
+            }
+        }
 
         // ---- modulos
         drawModule (g, levelPanel, mint, "NIVEL", "solo ganancia");
@@ -292,10 +321,10 @@ public:
         power.setBounds (1040, 16, 42, 44);
 
         wavePanel = { 20, 88, 1076, 334 };
-        latency.setBounds (540, 100, 200, 30);
-        chipLevel.setBounds (850, 104, 66, 24);
-        chipSilence.setBounds (922, 104, 92, 24);
-        chipS.setBounds (1020, 104, 40, 24);
+        chipLevel.setBounds (540, 104, 60, 24);
+        chipSilence.setBounds (606, 104, 88, 24);
+        chipS.setBounds (700, 104, 32, 24);
+        latency.setBounds (876, 100, 206, 30);
         wave.setBounds (34, 140, 1048, 270);
         meters.setBounds (1110, 88, 150, 334);
 
@@ -350,6 +379,7 @@ public:
         else if (liveVisible) an = "REAPRENDER";
         if (an != analyse.getButtonText()) analyse.setButtonText (an);
 
+        if (latency.isVisible() != lastLiveVisible) { lastLiveVisible = latency.isVisible(); repaint (wavePanel.withHeight (50).toNearestInt()); }
         if (info != trackInfo || lat != latencyText)
         {
             trackInfo = info; latencyText = lat;
@@ -385,6 +415,7 @@ private:
 
     juce::Rectangle<float> wavePanel, levelPanel, gatePanel, sibPanel, cleanBox;
     juce::String trackInfo, latencyText;
+    bool lastLiveVisible = false;
 };
 
 //==============================================================================

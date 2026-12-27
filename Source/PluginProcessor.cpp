@@ -420,20 +420,24 @@ void UnityVocalProAudioProcessor::publishDisplay (const VocalFeatures& f, const 
     if (frames == 0) return;
     const size_t cols = std::min<size_t> (frames, 2400);
     d->durationSec = (double) f.numSamples / f.sampleRate;
-    d->peakDb.assign (cols, -150.0f); d->gainDb.assign (cols, 0.0f);
+    d->peakDb.assign (cols, -150.0f); d->rmsDb.assign (cols, -150.0f); d->gainDb.assign (cols, 0.0f);
+    d->cleanOn = pCleanOn->load() > 0.5f;
+    d->silenceDb = pAtten->load();
     d->sibilant.assign (cols, 0); d->voiced.assign (cols, 0);
 
     for (size_t c = 0; c < cols; ++c)
     {
         const size_t a = c * frames / cols, b = std::max (a + 1, (c + 1) * frames / cols);
-        float pk = -150.0f; double g = 0.0; uint8_t sb = 0;
+        float pk = -150.0f; double g = 0.0, pw = 0.0; uint8_t sb = 0;
         for (size_t i = a; i < b && i < frames; ++i)
         {
             pk = std::max (pk, f.frames[i].peakDb);
+            pw += std::pow (10.0, f.frames[i].rmsDb / 10.0);
             g += i < plan.levelDb.size() ? plan.levelDb[i] : 0.0f;
             if (i < plan.sibilant.size() && plan.sibilant[i]) sb = 1;
         }
         d->peakDb[c] = pk;
+        d->rmsDb[c] = uvp::powerToDb (pw / (double) (b - a));
         d->gainDb[c] = (float) (g / (double) (b - a));
         d->sibilant[c] = sb;
     }

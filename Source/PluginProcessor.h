@@ -68,6 +68,9 @@ public:
     {
         double durationSec = 0.0;
         std::vector<float> peakDb;      // pico por columna
+        std::vector<float> rmsDb;       // RMS por columna (altura de las barras)
+        bool cleanOn = false;
+        float silenceDb = -10.0f;
         std::vector<float> gainDb;      // curva de ganancia total por columna
         std::vector<uint8_t> sibilant;  // columna con S
         std::vector<uint8_t> voiced;    // columna dentro de una frase

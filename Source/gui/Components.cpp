@@ -74,34 +74,47 @@ void WaveformView::paint (juce::Graphics& g)
     auto colX = [&] (int c) { return plot.getX() + plot.getWidth() * (float) c / (float) cols; };
     auto secX = [&] (double s) { return plot.getX() + plot.getWidth() * (float) (s / juce::jmax (0.001, d.durationSec)); };
 
-    // ---- silencios: zonas suaves con fundido en los bordes
+    // ---- silencios: zonas suaves que se funden en los bordes (como en el diseno)
     if (showSilence)
         for (int c = 0; c < cols;)
         {
             if (d.voiced[(size_t) c]) { ++c; continue; }
             int e = c; while (e < cols && ! d.voiced[(size_t) e]) ++e;
-            auto zone = juce::Rectangle<float> (colX (c), r.getY(), colX (e) - colX (c), r.getHeight());
-            juce::ColourGradient z (juce::Colour (0x0014202a), zone.getX(), 0, juce::Colour (0x0014202a), zone.getRight(), 0, false);
-            z.addColour (0.25, juce::Colour (0xf2141e2a));
-            z.addColour (0.75, juce::Colour (0xf2141e2a));
+            const float pad = plot.getWidth() * 0.012f;
+            auto zone = juce::Rectangle<float> (colX (c) - pad, r.getY(), colX (e) - colX (c) + 2 * pad, r.getHeight()).getIntersection (r);
+            juce::ColourGradient z (juce::Colour (0x00141e2a), zone.getX(), 0, juce::Colour (0x00141e2a), zone.getRight(), 0, false);
+            z.addColour (0.3, juce::Colour (0xf2141e2a));
+            z.addColour (0.7, juce::Colour (0xf2141e2a));
             g.setGradientFill (z);
             g.fillRect (zone);
             c = e;
         }
 
-    // ---- barras de la onda (espejo)
-    const float step = 3.0f;
-    const int bars = (int) (plot.getWidth() / step);
-    for (int b = 0; b < bars; ++b)
+    // ---- barras finas y separadas, centradas (altura = RMS, como el diseno)
     {
-        const int c0 = b * cols / bars, c1 = juce::jmax (c0 + 1, (b + 1) * cols / bars);
-        float pk = -150.0f; bool sb = false, vc = false;
-        for (int c = c0; c < c1 && c < cols; ++c) { pk = juce::jmax (pk, d.peakDb[(size_t) c]); sb |= d.sibilant[(size_t) c] != 0; vc |= d.voiced[(size_t) c] != 0; }
-        const float amp = juce::jmap (juce::jlimit (-60.0f, 0.0f, pk), -60.0f, 0.0f, 1.5f, halfH);
-        juce::Colour col = vc ? (b % 2 ? cyan : juce::Colour (0xff36b4ea)) : silence;
-        if (sb && showS) col = amber;
-        g.setColour (col);
-        g.fillRoundedRectangle (plot.getX() + (float) b * step, cy - amp, step - 1.0f, amp * 2.0f, 1.0f);
+        const int bars = 170;
+        const float slot = plot.getWidth() / (float) bars;
+        const float bw = juce::jmax (2.0f, slot - 2.0f);
+        for (int b = 0; b < bars; ++b)
+        {
+            const int c0 = b * cols / bars, c1 = juce::jmax (c0 + 1, (b + 1) * cols / bars);
+            double pw = 0.0; int n = 0, sibCount = 0, voicedCount = 0;
+            for (int c = c0; c < c1 && c < cols; ++c)
+            {
+                pw += std::pow (10.0, d.rmsDb[(size_t) c] / 10.0); ++n;
+                sibCount += d.sibilant[(size_t) c];
+                voicedCount += d.voiced[(size_t) c];
+            }
+            const float amp = (float) std::sqrt (pw / juce::jmax (1, n));
+            const bool vc = voicedCount * 2 >= n;
+            const bool sb = showS && sibCount * 3 >= n;
+            float h = plot.getHeight() * juce::jlimit (0.0f, 0.86f, amp * 2.4f);
+            if (! vc && ! sb) h = juce::jlimit (3.0f, 9.0f, h);
+            else h = juce::jmax (h, 14.0f);
+            const juce::Colour col = sb ? amber : (vc ? (b % 2 ? cyan : juce::Colour (0xff36b4ea)) : silence);
+            g.setColour (col.withAlpha (vc || sb ? 1.0f : 0.9f));
+            g.fillRoundedRectangle (plot.getX() + (float) b * slot + (slot - bw) * 0.5f, cy - h * 0.5f, bw, h, 2.0f);
+        }
     }
 
     // ---- linea del objetivo
@@ -111,8 +124,8 @@ void WaveformView::paint (juce::Graphics& g)
         juce::Path dashed; juce::PathStrokeType (1.0f).createDashedStroke (dashed, line, dash, 2);
         g.setColour (text.withAlpha (0.55f));
         g.fillPath (dashed);
-        const auto tag = juce::String ("0 dB  =  OBJETIVO ") + (d.referenceFound ? "AUTO " : "") + juce::String (d.targetDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB RMS";
-        auto tagR = juce::Rectangle<float> (plot.getRight() - 250, cy - 20, 246, 16);
+        const auto tag = juce::String ("OBJETIVO ") + (d.referenceFound ? "AUTO " : "") + juce::String (d.targetDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB RMS";
+        auto tagR = juce::Rectangle<float> (plot.getRight() - 196, cy - 21, 192, 16);
         g.setColour (well.withAlpha (0.85f));
         g.fillRoundedRectangle (tagR, 4.0f);
         g.setColour (textSoft);
@@ -130,14 +143,14 @@ void WaveformView::paint (juce::Graphics& g)
             const float x = colX (c), y = gy (d.gainDb[(size_t) c]);
             if (c == 0) curve.startNewSubPath (x, y); else curve.lineTo (x, y);
         }
-        for (int i = 3; i >= 1; --i) { g.setColour (mint.withAlpha (0.07f * (float) (4 - i))); g.strokePath (curve, juce::PathStrokeType (2.5f + (float) i * 2.5f)); }
+        for (int i = 3; i >= 1; --i) { g.setColour (mint.withAlpha (0.06f * (float) (4 - i))); g.strokePath (curve, juce::PathStrokeType (2.0f + (float) i * 2.0f)); }
         g.setColour (mint);
-        g.strokePath (curve, juce::PathStrokeType (2.5f));
+        g.strokePath (curve, juce::PathStrokeType (2.0f));
 
         // puntos en cada frase
         for (auto& ph : d.phrases)
         {
-            const float x = secX (0.5 * (ph.startSec + ph.endSec));
+            const float x = secX (ph.startSec + juce::jmin (0.4, 0.25 * (ph.endSec - ph.startSec)));
             const auto c = juce::jlimit (0, cols - 1, (int) ((x - plot.getX()) / plot.getWidth() * (float) cols));
             const auto pt = juce::Rectangle<float> (10, 10).withCentre ({ x, gy (d.gainDb[(size_t) c]) });
             g.setColour (mint.withAlpha (0.3f)); g.fillEllipse (pt.expanded (3));
@@ -162,7 +175,11 @@ void WaveformView::paint (juce::Graphics& g)
             const auto& ph = d.phrases[i];
             juce::String t = "FRASE " + juce::String ((int) i + 1);
             if (ph.isReference) t = "REFERENCIA  " + juce::String::fromUTF8 ("\xc2\xb7") + "  " + t;
-            else if (std::abs (ph.gainDb) >= 0.5f) t << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  " << (ph.gainDb > 0 ? "+" : "") << juce::String (ph.gainDb, 1) << " dB";
+            else if (std::abs (ph.gainDb) >= 0.5f)
+            {
+                t << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  " << (ph.gainDb > 0 ? "+" : "") << juce::String (ph.gainDb, 1) << " dB";
+                if (ph.gainDb > 0) t << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  VOZ CONFIRMADA";
+            }
             else continue;
             juce::GlyphArrangement ga; ga.addLineOfText (font, t, 0, 0);
             const float w = ga.getBoundingBox (0, -1, true).getWidth() + 2.0f * (float) t.length() + 16.0f;
@@ -176,6 +193,32 @@ void WaveformView::paint (juce::Graphics& g)
             g.fillRoundedRectangle (chip, 4.0f);
             if (ph.isReference) { g.setColour (juce::Colour (0xff2d5560)); g.drawRoundedRectangle (chip, 4.0f, 1.0f); }
             g.setColour (ph.isReference ? mint : muted);
+            drawSpaced (g, t, chip, font, 2.0f, juce::Justification::centred);
+        }
+    }
+
+    // ---- etiqueta del silencio mas largo: cuanto baja y si se limpio el ruido
+    if (showSilence)
+    {
+        int bestC = -1, bestLen = 0;
+        for (int c = 0; c < cols;)
+        {
+            if (d.voiced[(size_t) c]) { ++c; continue; }
+            int e = c; while (e < cols && ! d.voiced[(size_t) e]) ++e;
+            if (c > 0 && e < cols && e - c > bestLen) { bestLen = e - c; bestC = c; }
+            c = e;
+        }
+        if (bestC >= 0)
+        {
+            juce::String t = "RUIDO " + juce::String (d.silenceDb, 0).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB";
+            if (d.cleanOn) t << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  LIMPIO";
+            const auto font = f.label (10.5f);
+            juce::GlyphArrangement ga; ga.addLineOfText (font, t, 0, 0);
+            const float w = ga.getBoundingBox (0, -1, true).getWidth() + 2.0f * (float) t.length() + 14.0f;
+            const float x = juce::jlimit (plot.getX(), plot.getRight() - w, colX (bestC + bestLen / 2) - w * 0.5f);
+            auto chip = juce::Rectangle<float> (x, r.getBottom() - 28, w, 18);
+            g.setColour (well.withAlpha (0.85f)); g.fillRoundedRectangle (chip, 4.0f);
+            g.setColour (muted);
             drawSpaced (g, t, chip, font, 2.0f, juce::Justification::centred);
         }
     }
