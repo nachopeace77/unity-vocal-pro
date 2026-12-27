@@ -1,0 +1,114 @@
+// Unity Vocal Pro - Peace Audio Labs
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+#include "Parameters.h"
+#include "dsp/LiveProcessor.h"
+#include "dsp/SourceRenderer.h"
+#include "dsp/VocalAnalysis.h"
+
+#include <atomic>
+#include <map>
+
+class UnityVocalProAudioProcessor final : public juce::AudioProcessor,
+                                         #if JucePlugin_Enable_ARA
+                                          public juce::AudioProcessorARAExtension,
+                                         #endif
+                                          private juce::Timer
+{
+public:
+    UnityVocalProAudioProcessor();
+    ~UnityVocalProAudioProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+    using AudioProcessor::processBlockBypassed;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override;
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    juce::AudioProcessorParameter* getBypassParameter() const override;
+
+    juce::AudioProcessorValueTreeState apvts;
+
+    /** Lo que muestra la interfaz (se escribe en el hilo de mensajes o de audio, se lee en la GUI). */
+    struct Status
+    {
+        std::atomic<int> state { 0 };          // ver StatusState
+        std::atomic<float> referenceDb { -150.0f }, targetDb { -10.5f }, noiseFloorDb { -90.0f };
+        std::atomic<int> phrases { 0 }, sibilants { 0 }, latencySamples { 0 };
+        std::atomic<bool> referenceFound { false }, araBound { false };
+    } status;
+
+    enum StatusState { stateIdle = 0, stateAnalysing, stateReady, stateCapturing, stateLive, stateAraWaiting };
+
+private:
+    void timerCallback() override;
+    uvp::AnalysisSettings readSettings() const;
+    uvp::RenderOptions readRenderOptions (bool bypassed) const;
+    void processTransfer (juce::AudioBuffer<float>&, bool bypassed);
+    void runLive (juce::AudioBuffer<float>&, bool bypassed);
+    void updateAraPlans (const uvp::AnalysisSettings&);
+    void updateTransfer (const uvp::AnalysisSettings&);
+    void publishPlanStatus (const uvp::GainPlan&);
+
+    // punteros rapidos a los parametros
+    std::atomic<float>* pMode = nullptr; std::atomic<float>* pLatency = nullptr; std::atomic<float>* pBypass = nullptr;
+    std::atomic<float>* pCapture = nullptr;
+    std::atomic<float>* pAuto = nullptr; std::atomic<float>* pTarget = nullptr; std::atomic<float>* pHMin = nullptr; std::atomic<float>* pHMax = nullptr;
+    std::atomic<float>* pRes = nullptr; std::atomic<float>* pSpeed = nullptr; std::atomic<float>* pSmooth = nullptr; std::atomic<float>* pRange = nullptr;
+    std::atomic<float>* pCeiling = nullptr; std::atomic<float>* pAtten = nullptr; std::atomic<float>* pFade = nullptr; std::atomic<float>* pProtect = nullptr;
+    std::atomic<float>* pAmbience = nullptr; std::atomic<float>* pHardCut = nullptr; std::atomic<float>* pCleanOn = nullptr; std::atomic<float>* pClean = nullptr;
+    std::atomic<float>* pRest = nullptr; std::atomic<float>* pS = nullptr; std::atomic<float>* pSens = nullptr; std::atomic<float>* pListen = nullptr;
+
+    double currentSampleRate = 48000.0;
+    int currentBlockSize = 512;
+
+    // ---- Live
+    uvp::LiveProcessor live;
+
+    // ---- Transfer: la toma se guarda indexada por posicion de la linea de tiempo
+    static constexpr double kMaxTransferSeconds = 600.0;
+    std::vector<float> capture;
+    std::atomic<bool> captureReady { false };
+    std::atomic<juce::int64> capStart { -1 }, capEnd { -1 };
+    bool wasCapturing = false;
+    juce::ThreadPool analysisPool { juce::ThreadPoolOptions{}.withNumberOfThreads (1) };
+    std::shared_ptr<const uvp::VocalFeatures> transferFeatures, pendingFeatures;
+    juce::SpinLock pendingLock;
+    std::atomic<bool> transferJobRunning { false };
+    std::atomic<int> transferFeaturesVersion { 0 };
+    int transferPlanVersion = -1;
+    uvp::AnalysisSettings transferPlanSettings;
+    juce::SpinLock transferLock;
+    std::shared_ptr<const uvp::GainPlan> transferPlan;
+    std::shared_ptr<const uvp::VocalFeatures> transferPlanFeatures;
+    uvp::SourceRenderer transferRenderer;
+
+    // ---- ARA: ultimo plan calculado por fuente
+    struct AraPlanKey { int version = -1; uvp::AnalysisSettings settings; };
+    std::map<void*, AraPlanKey> araPlanKeys;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UnityVocalProAudioProcessor)
+};

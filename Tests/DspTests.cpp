@@ -1,0 +1,192 @@
+// Unity Vocal Pro - pruebas del motor (sin DAW)
+#include <juce_dsp/juce_dsp.h>
+#include "dsp/VocalAnalysis.h"
+#include "dsp/NoiseReducer.h"
+#include "dsp/BxRms.h"
+#include "dsp/LiveProcessor.h"
+#include "dsp/SourceRenderer.h"
+
+#include <cstdio>
+#include <random>
+
+using namespace uvp;
+
+static int failures = 0;
+static void check (bool ok, const char* what) { std::printf ("%s  %s\n", ok ? "OK  " : "FALLA", what); if (! ok) ++failures; }
+
+int main()
+{
+    const double fs = 48000.0;
+    std::mt19937 rng (7);
+    std::normal_distribution<float> gauss (0.0f, 1.0f);
+
+    // ---- BxRms: una senoidal de pico 1.0 debe marcar -3.0 dB (sin +3 dB)
+    {
+        BxRms m; m.prepare (fs);
+        for (int i = 0; i < (int) fs * 3; ++i) m.push (std::sin (2.0 * 3.14159265 * 1000.0 * i / fs));
+        std::printf ("      senoidal 0 dBFS pico -> %.2f dB RMS\n", m.getDb());
+        check (std::abs (m.getDb() + 3.01f) < 0.1f, "BxRms sin +3 dB");
+    }
+
+    // ---- Voz sintetica: 5 frases a distintos niveles, silencios con ruido de sala y "S"
+    const float levels[] = { -16.0f, -10.5f, -20.0f, -6.0f, -13.0f };
+    std::vector<float> x;
+    auto addNoise = [&] (double seconds) { for (int i = 0; i < (int) (seconds * fs); ++i) x.push_back (0.0015f * gauss (rng)); };
+    auto addPhrase = [&] (double seconds, float rmsDb)
+    {
+        const float amp = dbToGain (rmsDb) * 1.2f; // varias armonicas -> RMS aproximado
+        const size_t start = x.size();
+        for (int i = 0; i < (int) (seconds * fs); ++i)
+        {
+            const double t = i / fs;
+            const double env = 0.8 + 0.2 * std::sin (2.0 * 3.14159265 * 3.0 * t);
+            double v = 0.0;
+            for (int h = 1; h <= 6; ++h) v += std::sin (2.0 * 3.14159265 * 180.0 * h * t) / h;
+            x.push_back ((float) (amp * env * v * 0.75) + 0.0015f * gauss (rng));
+        }
+        // una "S": ruido agudo de 90 ms en medio de la frase
+        const size_t sStart = start + (size_t) (seconds * fs * 0.5);
+        juce::dsp::IIR::Filter<float> hpS;
+        hpS.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass (fs, 5500.0);
+        for (size_t i = sStart; i < sStart + (size_t) (0.09 * fs) && i < x.size(); ++i)
+            x[i] = hpS.processSample (gauss (rng) * amp * 0.9f);
+    };
+
+    addNoise (1.0);
+    for (float l : levels) { addPhrase (1.6, l); addNoise (0.7); }
+
+    auto feats = computeFeatures (x.data(), (int64_t) x.size(), fs);
+    std::printf ("      bloques %zu  piso de ruido %.1f dB  huella %zu bandas\n",
+                 feats.frames.size(), feats.noiseFloorDb, feats.noiseProfile.size());
+    check (feats.noiseFloorDb < -45.0f && feats.noiseFloorDb > -75.0f, "piso de ruido detectado");
+    check (! feats.noiseProfile.empty(), "huella de ruido aprendida en los silencios");
+
+    AnalysisSettings s;
+    s.peakCeilingDb = 6.0f; // aqui se mide la precision del nivelado (el techo se prueba aparte)
+    auto plan = computePlan (feats, s);
+    std::printf ("      frases %zu  referencia %.1f dB RMS (%s)  objetivo %.1f  S %d\n",
+                 plan.phrases.size(), plan.referenceDb, plan.referenceFound ? "encontrada" : "estimada",
+                 plan.targetDb, plan.numSibilants);
+    for (auto& ph : plan.phrases)
+        std::printf ("        frase %.2f-%.2fs  nivel %.1f  ajuste %+.1f dB%s\n",
+                     ph.start / fs, ph.end / fs, ph.levelDb, ph.gainDb, ph.isReference ? "  <- referencia" : "");
+
+    check (plan.phrases.size() == 5, "5 frases detectadas");
+    check (plan.referenceFound && plan.referenceDb >= -12.0f && plan.referenceDb <= -9.0f, "referencia sana entre -12 y -9");
+    check (plan.numSibilants >= 4, "S detectadas");
+
+    // despues de aplicar la curva, cada frase debe quedar cerca del objetivo
+    bool allNear = true;
+    for (auto& ph : plan.phrases)
+    {
+        double p = 0.0; int64_t cnt = 0;
+        const int64_t a = ph.start + (ph.end - ph.start) / 5, b = ph.end - (ph.end - ph.start) / 5;
+        for (int64_t i = a; i < b; ++i)
+        {
+            if (plan.isSibilantAt (i)) continue;
+            const float y = x[(size_t) i] * plan.gainAt (i) / dbToGain (s.restGainDb);
+            p += (double) y * y; ++cnt;
+        }
+        const float outDb = powerToDb (p / (double) std::max<int64_t> (1, cnt));
+        std::printf ("        salida frase %.2fs -> %.1f dB RMS\n", ph.start / fs, outDb);
+        // si la frase pide mas que el Rango maximo, se queda en el limite (+/-12 dB)
+        const float expected = std::abs (plan.targetDb - ph.levelDb) <= s.maxRangeDb ? plan.targetDb : ph.levelDb + ph.gainDb;
+        if (std::abs (outDb - expected) > 1.5f) allNear = false;
+    }
+    check (allNear, "frases a +/-1.5 dB del objetivo (respetando el Rango maximo)");
+
+    // los silencios bajan ~10 dB (no a cero)
+    {
+        const float gSil = plan.gainAt ((int64_t) (0.3 * fs));
+        std::printf ("      ganancia en silencio inicial: %.1f dB\n", gainToDb (gSil));
+        check (gainToDb (gSil) < -8.0f && gainToDb (gSil) > -12.5f, "silencio atenuado suave (no a cero)");
+    }
+
+    // el techo de picos frena la subida (sin limitar) cuando hace falta
+    {
+        AnalysisSettings s2; s2.peakCeilingDb = -6.0f;
+        auto p2 = computePlan (feats, s2);
+        float maxBoost = 0.0f;
+        for (auto& ph : p2.phrases) maxBoost = std::max (maxBoost, ph.gainDb);
+        std::printf ("      con techo -6 dBFS la mayor subida es %+.1f dB\n", maxBoost);
+        check (maxBoost < 8.0f, "el techo de picos reduce la subida");
+    }
+
+    // ---- Reductor: con cantidad 0 debe devolver la senal identica retrasada N muestras
+    {
+        NoiseReducer nr; nr.prepare (10, fs); nr.setAmount (0.0f);
+        double err = 0.0, ref = 0.0;
+        const int N = nr.getLatency();
+        std::vector<float> out (x.size());
+        for (size_t i = 0; i < x.size(); ++i) out[i] = nr.processSample (x[i]);
+        for (size_t i = (size_t) N * 4; i < x.size(); ++i) { const double d = out[i] - x[i - (size_t) N]; err += d * d; ref += (double) x[i - (size_t) N] * x[i - (size_t) N]; }
+        const float snr = (float) (10.0 * std::log10 (ref / std::max (1.0e-20, err)));
+        std::printf ("      reconstruccion con limpieza en 0: %.1f dB de precision\n", snr);
+        check (snr > 60.0f, "limpieza en 0 = senal intacta (solo retraso)");
+
+        // con la huella y cantidad alta, el ruido de los silencios debe bajar
+        NoiseReducer nr2; nr2.prepare (10, fs); nr2.setProfile (feats.noiseProfile); nr2.setAmount (0.6f);
+        for (size_t i = 0; i < x.size(); ++i) out[i] = nr2.processSample (x[i]);
+        double eIn = 0, eOut = 0;
+        for (int i = (int) (0.2 * fs); i < (int) (0.9 * fs); ++i) { eIn += (double) x[(size_t) i] * x[(size_t) i]; eOut += (double) out[(size_t) (i + N)] * out[(size_t) (i + N)]; }
+        const float red = (float) (10.0 * std::log10 (eIn / std::max (1.0e-20, eOut)));
+        std::printf ("      ruido de sala reducido %.1f dB\n", red);
+        check (red > 6.0f, "la limpieza baja el ruido de sala");
+    }
+
+    // ---- Transfer/ARA: render con limpieza "adelantada" = misma alineacion, sin latencia
+    {
+        SourceRenderer r; r.prepare (fs, 512, 1);
+        r.setNoiseProfile (&feats.noiseProfile);
+        RenderOptions o; o.cleanOn = true; o.cleanAmount = 0.0f; // limpieza en 0: debe salir igual a la curva sola
+        SourceRenderer::ReadFn read = [&] (juce::AudioBuffer<float>& d, int ds, int n, int64_t st)
+        {
+            for (int i = 0; i < n; ++i) { const auto k = st + i; d.setSample (0, ds + i, (k >= 0 && k < (int64_t) x.size()) ? x[(size_t) k] : 0.0f); }
+            return true;
+        };
+        juce::AudioBuffer<float> out (2, 512);
+        double err = 0, ref = 0;
+        for (int64_t pos = 48000; pos < 48000 * 6; pos += 512)
+        {
+            r.render (read, pos, 512, out, 0, false, &plan, o);
+            for (int i = 0; i < 512; ++i)
+            {
+                const float want = x[(size_t) (pos + i)] * plan.gainAt (pos + i);
+                const float d = out.getSample (1, i) - want;
+                err += (double) d * d; ref += (double) want * want;
+            }
+        }
+        const float snr = (float) (10.0 * std::log10 (ref / std::max (1.0e-20, err)));
+        std::printf ("      render Transfer/ARA alineado: %.1f dB de precision\n", snr);
+        check (snr > 60.0f, "render offline con latencia cero (limpieza adelantada)");
+    }
+
+    // ---- Live: perfil Mezcla y Grabacion, sin NaN y nivelando hacia el objetivo
+    for (int prof = 0; prof < 2; ++prof)
+    {
+        LiveProcessor lp; lp.prepare (fs, 256, 1);
+        LiveProcessor::Settings ls; ls.a.peakCeilingDb = 6.0f; ls.cleanOn = true; ls.cleanAmount = 0.3f;
+        std::vector<float> y (x.size());
+        juce::AudioBuffer<float> b (1, 256);
+        bool finite = true;
+        for (size_t pos = 0; pos + 256 <= x.size(); pos += 256)
+        {
+            for (int i = 0; i < 256; ++i) b.setSample (0, i, x[pos + (size_t) i]);
+            lp.process (b, ls, prof == 1, false);
+            for (int i = 0; i < 256; ++i) { y[pos + (size_t) i] = b.getSample (0, i); finite &= std::isfinite (b.getSample (0, i)); }
+        }
+        const int lat = lp.getLatency();
+        // nivel de salida de la frase mas baja (-20 dB aprox) en su tramo final
+        const auto& ph = plan.phrases[2];
+        double p = 0; int64_t cnt = 0;
+        for (int64_t i = ph.start + (ph.end - ph.start) / 2; i < ph.end - 4800; ++i) { const float v = y[(size_t) (i + lat)]; p += (double) v * v; ++cnt; }
+        const float outDb = powerToDb (p / (double) std::max<int64_t> (1, cnt));
+        std::printf ("      Live %s: latencia %.1f ms, frase baja %.1f -> %.1f dB RMS\n",
+                     prof == 0 ? "Mezcla" : "Grabacion", 1000.0 * lat / fs, ph.levelDb, outDb);
+        check (finite, prof == 0 ? "Live Mezcla sin valores invalidos" : "Live Grabacion sin valores invalidos");
+        check (outDb > ph.levelDb + 4.0f, prof == 0 ? "Live Mezcla sube la frase baja" : "Live Grabacion sube la frase baja");
+    }
+
+    std::printf ("\n%s (%d fallas)\n", failures == 0 ? "TODO OK" : "HAY FALLAS", failures);
+    return failures == 0 ? 0 : 1;
+}
