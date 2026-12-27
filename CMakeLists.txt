@@ -87,6 +87,46 @@ target_link_libraries(UnityVocalPro
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
 
+# ---------------------------------------------------------------- Instalador de Windows
+# build/installer/UnityVocalPro-<version>-Windows-Installer.exe (VST3 + desinstalador, Inno Setup)
+# Mismo metodo que Unity Flow: Inno Setup 7 portable desde NuGet (el estilo oscuro necesita 6.6+).
+option(UVP_BUILD_INSTALLER "Crear el instalador de Windows" ON)
+set(UVP_INSTALLER_DIR "${CMAKE_CURRENT_BINARY_DIR}/installer")
+if(UVP_BUILD_INSTALLER AND WIN32 AND TARGET UnityVocalPro_VST3)
+    if(NOT UVP_ISCC)
+        set(_inno_pkg "${CMAKE_CURRENT_BINARY_DIR}/innosetup.nupkg")
+        set(_inno_dir "${CMAKE_CURRENT_BINARY_DIR}/innosetup")
+        if(NOT EXISTS "${_inno_dir}")
+            message(STATUS "Descargando el compilador de Inno Setup")
+            file(DOWNLOAD "https://www.nuget.org/api/v2/package/Tools.InnoSetup/7.1.0" "${_inno_pkg}"
+                 TLS_VERIFY ON STATUS _inno_status)
+            list(GET _inno_status 0 _inno_code)
+            if(_inno_code EQUAL 0)
+                file(ARCHIVE_EXTRACT INPUT "${_inno_pkg}" DESTINATION "${_inno_dir}")
+            endif()
+        endif()
+        file(GLOB_RECURSE _iscc_found "${_inno_dir}/ISCC.exe")
+        if(_iscc_found)
+            list(GET _iscc_found 0 _iscc_first)
+            set(UVP_ISCC "${_iscc_first}" CACHE FILEPATH "Compilador de Inno Setup" FORCE)
+        endif()
+    endif()
+    if(UVP_ISCC)
+        message(STATUS "El instalador de Windows se crea con ${UVP_ISCC}")
+        add_custom_target(UnityVocalProInstaller ALL
+            COMMAND "${UVP_ISCC}" /Q
+                    "/DAppVersion=${PROJECT_VERSION}"
+                    "/DSrcDir=${CMAKE_CURRENT_BINARY_DIR}/UnityVocalPro_artefacts/$<CONFIG>/VST3"
+                    "/O${UVP_INSTALLER_DIR}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/UnityVocalPro.iss"
+            COMMENT "Creando el instalador de Windows"
+            VERBATIM)
+        add_dependencies(UnityVocalProInstaller UnityVocalPro_VST3)
+    else()
+        message(WARNING "No se encontro Inno Setup: no se creara el instalador de Windows")
+    endif()
+endif()
+
 # Pruebas del motor de analisis (sin interfaz). Se activan con -DUVP_BUILD_TESTS=ON
 option(UVP_BUILD_TESTS "Compilar pruebas del motor DSP" OFF)
 if(UVP_BUILD_TESTS)

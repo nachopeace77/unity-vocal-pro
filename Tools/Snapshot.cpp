@@ -17,11 +17,13 @@ static std::unique_ptr<juce::AudioProcessorEditor> gEd;
 static FakePlayHead gPh;
 static std::vector<float> gX;
 static juce::String gOut;
+static float gScale = 1.0f;
 
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
-    gOut = argc > 1 ? argv[1] : "/home/claude/snapshot.png";
+    gOut = argc > 1 ? argv[1] : "snapshot.png";
+    if (argc > 2) gScale = (float) juce::String (argv[2]).getDoubleValue();
     const double fs = 48000.0; const int block = 512;
     gBase.reset (createPluginFilter());
     auto* proc = dynamic_cast<UnityVocalProAudioProcessor*> (gBase.get());
@@ -70,7 +72,7 @@ int main (int argc, char** argv)
                 gEd->setSize (UnityVocalProAudioProcessorEditor::kWidth, UnityVocalProAudioProcessorEditor::kHeight);
                 juce::Timer::callAfterDelay (1500, [=]
                 {
-                    auto img = gEd->createComponentSnapshot (gEd->getLocalBounds(), true, 1.0f);
+                    auto img = gEd->createComponentSnapshot (gEd->getLocalBounds(), true, gScale);
                     juce::File out (gOut); out.deleteFile();
                     { juce::FileOutputStream os (out); juce::PNGImageFormat png; png.writeImageToStream (img, os); }
                     std::printf ("guardado  estado=%d ref=%.1f frases=%d\n", proc->status.state.load(), proc->status.referenceDb.load(), proc->status.phrases.load());

@@ -1,9 +1,11 @@
 name: Build
 
+# Cada cambio en main compila y publica el instalador de Windows en un enlace fijo:
+#   https://github.com/nachopeace77/unity-vocal-pro/releases/latest/download/UnityVocalPro-Windows-Installer.exe
+# Mac solo se compila a mano: Actions -> Build -> Run workflow -> marcar "mac".
 on:
   push:
     branches: [ main ]
-  pull_request:
   workflow_dispatch:
     inputs:
       mac:
@@ -11,9 +13,12 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: write
+
 jobs:
-  tests:
-    name: Pruebas del motor (Linux)
+  tests-and-artwork:
+    name: Pruebas del motor + arte del instalador (Linux)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -22,33 +27,74 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libasound2-dev libfreetype-dev libfontconfig1-dev \
             libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev \
-            libxrender-dev libxi-dev libgl1-mesa-dev
+            libxrender-dev libxi-dev libgl1-mesa-dev xvfb python3-pil
       - name: Configurar
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUVP_BUILD_TESTS=ON
-      - name: Compilar pruebas y VST3
-        run: cmake --build build --target UvpTests UnityVocalPro_VST3 --parallel
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUVP_BUILD_TESTS=ON -DUVP_SNAPSHOT_TOOL=ON
+      - name: Compilar
+        run: cmake --build build --target UvpTests UvpSnapshot --parallel
       - name: Ejecutar pruebas
         run: ./build/UvpTests_artefacts/Release/UvpTests
+      - name: Foto del plugin + arte del instalador
+        run: |
+          xvfb-run -a ./build/UvpSnapshot_artefacts/Release/UvpSnapshot "$PWD/ui.png" 2
+          python3 packaging/artwork/make_art.py Resources/fonts Resources/unity-onda.png ui.png artwork-out
+          ls -la artwork-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-artwork
+          path: artwork-out/*
 
   windows:
-    name: Windows (VST3)
+    name: Windows (instalador VST3 + ARA)
+    needs: tests-and-artwork
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Arte del instalador
+        uses: actions/download-artifact@v4
+        with:
+          name: installer-artwork
+          path: packaging/artwork
       - name: Configurar
         run: cmake -S . -B build -A x64
-      - name: Compilar
-        run: cmake --build build --config Release --target UnityVocalPro_VST3 UnityVocalPro_Standalone --parallel
+      - name: Compilar plugin + instalador
+        run: cmake --build build --config Release --target UnityVocalProInstaller --parallel
+      - name: Preparar
+        shell: bash
+        run: |
+          mkdir -p dist
+          ls -la build/installer
+          cp build/installer/UnityVocalPro-*-Windows-Installer.exe dist/UnityVocalPro-Windows-Installer.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: UnityVocalPro-Windows
-          path: |
-            build/UnityVocalPro_artefacts/Release/VST3
-            build/UnityVocalPro_artefacts/Release/Standalone
+          name: UnityVocalPro-Windows-Installer
+          path: dist/*
+
+  release:
+    name: Publicar instalador (enlace fijo)
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: UnityVocalPro-Windows-Installer
+          path: dist
+      - name: Crear o reemplazar la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -oP 'project\(UNITY_VOCAL_PRO VERSION \K[0-9.]+' CMakeLists.txt)
+          echo "Version $VER"
+          gh release delete "v$VER" --repo "${{ github.repository }}" --cleanup-tag --yes || true
+          gh release create "v$VER" dist/UnityVocalPro-Windows-Installer.exe \
+            --repo "${{ github.repository }}" --target "${{ github.sha }}" --latest \
+            --title "Unity Vocal Pro $VER (prueba)" \
+            --notes "Instalador de Windows (VST3 + ARA) - compilacion ${GITHUB_SHA::7}. Enlace fijo: https://github.com/${{ github.repository }}/releases/latest/download/UnityVocalPro-Windows-Installer.exe"
 
   macos:
     name: macOS (VST3 + AU, Universal)
-    # Mac solo se compila a mano: Actions -> Build -> Run workflow -> marcar "mac"
     if: github.event_name == 'workflow_dispatch' && inputs.mac
     runs-on: macos-latest
     steps:
@@ -56,11 +102,10 @@ jobs:
       - name: Configurar
         run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
       - name: Compilar
-        run: cmake --build build --config Release --target UnityVocalPro_VST3 UnityVocalPro_AU UnityVocalPro_Standalone -- -quiet
+        run: cmake --build build --config Release --target UnityVocalPro_VST3 UnityVocalPro_AU -- -quiet
       - uses: actions/upload-artifact@v4
         with:
           name: UnityVocalPro-macOS
           path: |
             build/UnityVocalPro_artefacts/Release/VST3
             build/UnityVocalPro_artefacts/Release/AU
-            build/UnityVocalPro_artefacts/Release/Standalone
