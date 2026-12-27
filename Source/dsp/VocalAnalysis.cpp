@@ -369,6 +369,39 @@ GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
     for (size_t i = 0; i < n; ++i) levelDb[i] = staticDb + dyn[i] + outDb;
     zeroPhaseSmooth (levelDb, onePoleAlpha (hopMs, std::max (5.0f, s.smoothingMs)));
 
+    // ---- 4b) silabas que saltan: con la ganancia ya puesta, una silaba (60 ms) que queda por
+    //          encima del nivel de salida se baja (solo ganancia, con anticipo y sin bombeo).
+    //          "Picos" decide cuanto: 50 % quita ~70 % del salto, 100 % lo quita entero.
+    if (s.peaks > 0.0f)
+    {
+        const float outRef = ref + staticDb + outDb;
+        const float knee = 1.0f;
+        const float amountS = std::min (1.0f, s.peaks * 1.4f);
+        const auto Ls = windowedLevel (power, tonal, std::max (2, msToFrames (60.0f)));
+        std::vector<float> red (n, 0.0f);
+        float holdR = 0.0f;
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (tonal[i] && Ls[i] > -149.0f)
+            {
+                const float over = Ls[i] + levelDb[i] - (outRef + knee);
+                holdR = red[i] = std::max (-12.0f, -amountS * std::max (0.0f, over));
+            }
+            else if (voice[i]) red[i] = holdR;
+            else holdR = 0.0f;
+        }
+        std::vector<float> wide (red);
+        const int r = std::max (1, msToFrames (20.0f));
+        for (size_t i = 0; i < n; ++i)
+            for (int k = -r; k <= r; ++k)
+            {
+                const long j = (long) i + k;
+                if (j >= 0 && j < (long) n) wide[i] = std::min (wide[i], red[(size_t) j]);
+            }
+        zeroPhaseSmooth (wide, onePoleAlpha (hopMs, 22.0f));
+        for (size_t i = 0; i < n; ++i) levelDb[i] += wide[i];
+    }
+
     // ---- 5) S: Resto / S con fundidos cortos (crossfade)
     std::vector<float> sibDb (n);
     for (size_t i = 0; i < n; ++i) sibDb[i] = sib[i] ? s.sGainDb : s.restGainDb;

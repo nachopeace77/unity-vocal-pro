@@ -6,7 +6,47 @@ namespace uvp
 {
 using namespace theme;
 
+juce::Rectangle<float> WaveformView::plotArea() const
+{
+    auto all = getLocalBounds().toFloat();
+    all.removeFromBottom (18);
+    return all.withTrimmedBottom (4).reduced (10, 0);
+}
+
 void WaveformView::paint (juce::Graphics& g)
+{
+    const int state = proc.status.state.load();
+    const bool canCache = state != UnityVocalProAudioProcessor::stateLive && data != nullptr && ! data->peakDb.empty();
+    if (! canCache) { paintContent (g); return; }
+
+    // la onda se dibuja una vez en una imagen; encima solo se mueve el cabezal
+    const float scale = juce::jmax (1.0f, (float) g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int iw = juce::jmax (1, juce::roundToInt ((float) getWidth() * scale)), ih = juce::jmax (1, juce::roundToInt ((float) getHeight() * scale));
+    if (! cacheValid || cache.getWidth() != iw || cache.getHeight() != ih || std::abs (scale - cacheScale) > 0.01f)
+    {
+        cache = juce::Image (juce::Image::ARGB, iw, ih, true);
+        juce::Graphics ig (cache);
+        ig.addTransform (juce::AffineTransform::scale (scale));
+        paintContent (ig);
+        cacheValid = true; cacheScale = scale;
+    }
+    g.drawImage (cache, getLocalBounds().toFloat());
+
+    // ---- cabezal de reproduccion: sigue al DAW
+    const double ph = proc.status.playheadSec.load();
+    if (ph >= 0.0 && data->durationSec > 0.0 && ph <= data->durationSec)
+    {
+        const auto plot = plotArea();
+        const float x = plot.getX() + plot.getWidth() * (float) (ph / data->durationSec);
+        const float top = plot.getY() + 2.0f, bottom = plot.getBottom() - 2.0f;
+        g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRect (x - 3.0f, top, 6.0f, bottom - top);
+        g.setColour (juce::Colours::white); g.fillRect (x - 0.75f, top, 1.5f, bottom - top);
+        juce::Path tri; tri.addTriangle (x - 6.0f, top - 1.0f, x + 6.0f, top - 1.0f, x, top + 7.0f);
+        g.setColour (mint); g.fillPath (tri);
+    }
+}
+
+void WaveformView::paintContent (juce::Graphics& g)
 {
     const auto& f = Fonts::get();
     auto all = getLocalBounds().toFloat();
@@ -139,8 +179,8 @@ void WaveformView::paint (juce::Graphics& g)
         auto tagR = juce::Rectangle<float> (plot.getRight() - 262, r.getBottom() - 28, 258, 18);
         g.setColour (well.withAlpha (0.85f));
         g.fillRoundedRectangle (tagR, 4.0f);
-        g.setColour (textSoft);
-        g.setFont (f.number (10.5f));
+        g.setColour (text);
+        g.setFont (f.number (11.0f));
         g.drawText (tag, tagR, juce::Justification::centred);
     }
 
@@ -173,60 +213,6 @@ void WaveformView::paint (juce::Graphics& g)
         for (int i = 3; i >= 1; --i) { g.setColour (mint.withAlpha (0.06f * (float) (4 - i))); g.strokePath (curve, juce::PathStrokeType (2.0f + (float) i * 2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); }
         g.setColour (mint);
         g.strokePath (curve, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-    auto curveYAt = [&] (float x)
-    {
-        if (curvePts.empty()) return cy;
-        const auto i = (size_t) juce::jlimit (0, (int) curvePts.size() - 1, (int) ((x - plot.getX()) / plot.getWidth() * (float) curvePts.size()));
-        return curvePts[i].y;
-    };
-
-    // ---- etiquetas de frases: primero la referencia, luego las mas corregidas, sin encimarse
-    {
-        std::vector<size_t> order (d.phrases.size());
-        std::iota (order.begin(), order.end(), (size_t) 0);
-        std::stable_sort (order.begin(), order.end(), [&] (size_t a, size_t b)
-        {
-            if (d.phrases[a].isReference != d.phrases[b].isReference) return d.phrases[a].isReference;
-            return std::abs (d.phrases[a].gainDb) > std::abs (d.phrases[b].gainDb);
-        });
-        std::vector<juce::Rectangle<float>> placed;
-        const auto font = f.label (11.0f);
-        for (auto i : order)
-        {
-            const auto& ph = d.phrases[i];
-            juce::String t = "FRASE " + juce::String ((int) i + 1);
-            if (ph.isReference) t = "REFERENCIA  " + juce::String::fromUTF8 ("\xc2\xb7") + "  " + t;
-            else if (std::abs (ph.gainDb) >= 0.5f)
-            {
-                t << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  " << (ph.gainDb > 0 ? "+" : "") << juce::String (ph.gainDb, 1) << " dB";
-                if (ph.gainDb > 0) t << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  VOZ CONFIRMADA";
-            }
-            else continue;
-            juce::GlyphArrangement ga; ga.addLineOfText (font, t, 0, 0);
-            const float w = ga.getBoundingBox (0, -1, true).getWidth() + 2.0f * (float) t.length() + 16.0f;
-            const float x = juce::jlimit (plot.getX(), plot.getRight() - w, secX (ph.startSec));
-            auto chip = juce::Rectangle<float> (x, r.getY() + 10, w, 18);
-            bool clash = false;
-            for (auto& pr : placed) clash |= pr.expanded (6, 0).intersects (chip);
-            if (clash) continue;
-            placed.push_back (chip);
-            if (showLevel)
-            {
-                const float xd = secX (0.5 * (ph.startSec + ph.endSec));
-                const auto pt = juce::Rectangle<float> (10, 10).withCentre ({ xd, curveYAt (xd) });
-                g.setColour (mint.withAlpha (0.3f)); g.fillEllipse (pt.expanded (3));
-                g.setColour (well); g.fillEllipse (pt);
-                g.setColour (mint); g.drawEllipse (pt, 2.0f);
-                g.setColour (mint.withAlpha (0.25f));
-                g.drawLine (xd, chip.getBottom(), xd, pt.getY() - 3, 1.0f);
-            }
-            g.setColour (well.withAlpha (0.88f));
-            g.fillRoundedRectangle (chip, 4.0f);
-            if (ph.isReference) { g.setColour (juce::Colour (0xff2d5560)); g.drawRoundedRectangle (chip, 4.0f, 1.0f); }
-            g.setColour (ph.isReference ? mint : muted);
-            drawSpaced (g, t, chip, font, 2.0f, juce::Justification::centred);
-        }
     }
 
     // ---- etiqueta del silencio mas largo: cuanto baja y si se limpio el ruido

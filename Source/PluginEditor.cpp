@@ -40,7 +40,8 @@ namespace
         explicit LevelBar (UnityVocalProAudioProcessor& p) : proc (p)
         {
             startTimerHz (8);
-            setTooltip ("ENTRADA: nivel tipico de tu voz.  SALIDA: nivel al que la lleva el plugin.  Zona: tu rango sano de referencia (arrastra sus bordes).");
+            setTooltip ("ENTRADA: nivel tipico de tu voz.  SALIDA: arrastrala para poner el objetivo (con AUTO GAIN, la salida).  Zona: rango sano de referencia (arrastra sus bordes).");
+            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
         }
 
         void paint (juce::Graphics& g) override
@@ -88,22 +89,58 @@ namespace
                 marker (inDb, muted, false);
                 marker (outDb, mint, true);
             }
+            else if (shownOut() > -100.0f)
+                marker (shownOut(), mint, true);
         }
 
         void mouseDown (const juce::MouseEvent& e) override
         {
+            // por defecto se arrastra la SALIDA (objetivo); los bordes de la zona solo si se toman justo encima
             const float x = (float) e.x;
-            dragging = std::abs (x - mapX (hMin)) < std::abs (x - mapX (hMax)) ? 0 : 1;
+            const float dMin = std::abs (x - mapX (hMin)), dMax = std::abs (x - mapX (hMax)), dOut = std::abs (x - mapX (shownOut()));
+            if (dOut > 4.0f && juce::jmin (dMin, dMax) < 5.0f) dragging = dMin < dMax ? 0 : 1;
+            else { dragging = 2; setTargetFromX (x); }
+            if (auto* p = proc.apvts.getParameter (dragging == 2 ? targetParamId() : (dragging == 0 ? ids::healthyMin : ids::healthyMax))) p->beginChangeGesture();
         }
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
+            if (dragging == 2) { setTargetFromX ((float) e.x); return; }
             const float db = juce::jlimit (-30.0f, -3.0f, std::round (unmapX ((float) e.x) * 2.0f) / 2.0f);
             const char* id = dragging == 0 ? ids::healthyMin : ids::healthyMax;
             if (auto* p = proc.apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (db));
         }
 
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            if (auto* p = proc.apvts.getParameter (dragging == 2 ? targetParamId() : (dragging == 0 ? ids::healthyMin : ids::healthyMax))) p->endChangeGesture();
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent&) override
+        {
+            if (auto* p = proc.apvts.getParameter (targetParamId())) p->setValueNotifyingHost (p->getDefaultValue());
+        }
+
     private:
+        bool autoGainOn() const { return proc.apvts.getRawParameterValue (ids::autoGain)->load() > 0.5f; }
+        const char* targetParamId() const { return autoGainOn() ? ids::output : ids::target; }
+        float shownOut() const
+        {
+            if (outDb > -100.0f) return outDb;
+            return autoGainOn() ? -150.0f : proc.apvts.getRawParameterValue (ids::target)->load();
+        }
+        void setTargetFromX (float x)
+        {
+            const float db = std::round (unmapX (x) * 10.0f) / 10.0f;
+            if (autoGainOn())
+            {
+                if (inDb < -100.0f) return;
+                if (auto* p = proc.apvts.getParameter (ids::output)) p->setValueNotifyingHost (p->convertTo0to1 (juce::jlimit (-12.0f, 12.0f, db - inDb)));
+            }
+            else if (auto* p = proc.apvts.getParameter (ids::target))
+                p->setValueNotifyingHost (p->convertTo0to1 (juce::jlimit (-30.0f, -3.0f, db)));
+        }
+
         float mapX (float db) const { return bar.getX() + bar.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 40.0f) / 40.0f); }
         float unmapX (float x) const { return (x - bar.getX()) / juce::jmax (1.0f, bar.getWidth()) * 40.0f - 40.0f; }
 
@@ -112,13 +149,14 @@ namespace
             const float a = proc.apvts.getRawParameterValue (ids::healthyMin)->load();
             const float b = proc.apvts.getRawParameterValue (ids::healthyMax)->load();
             const float i = proc.status.inputDb.load(), o = proc.status.outputDb.load();
-            if (std::abs (a - hMin) > 1.0e-3f || std::abs (b - hMax) > 1.0e-3f || std::abs (i - inDb) > 0.05f || std::abs (o - outDb) > 0.05f)
-            { hMin = juce::jmin (a, b); hMax = juce::jmax (a, b); inDb = i; outDb = o; repaint(); }
+            const float tg = proc.apvts.getRawParameterValue (ids::target)->load();
+            if (std::abs (a - hMin) > 1.0e-3f || std::abs (b - hMax) > 1.0e-3f || std::abs (i - inDb) > 0.05f || std::abs (o - outDb) > 0.05f || std::abs (tg - lastTarget) > 0.01f)
+            { hMin = juce::jmin (a, b); hMax = juce::jmax (a, b); inDb = i; outDb = o; lastTarget = tg; repaint(); }
         }
 
         UnityVocalProAudioProcessor& proc;
         juce::Rectangle<float> bar;
-        float hMin = -12.0f, hMax = -9.0f, inDb = -150.0f, outDb = -150.0f;
+        float hMin = -12.0f, hMax = -9.0f, inDb = -150.0f, outDb = -150.0f, lastTarget = 0.0f;
         int dragging = 0;
     };
 }
@@ -141,7 +179,7 @@ public:
           protect (p.apvts, ids::protection, juce::String::fromUTF8 ("PROTECCI\xc3\x93N"), 72.0f),
           tone (p.apvts, ids::tone, "TONE / NOISE", 58.0f, amber),
           crossfade (p.apvts, ids::crossfade, "CROSSFADE", 58.0f, amber),
-          brightness (p.apvts),
+          brightness (p),
           rest (p.apvts, ids::restGain, ids::listenRest, "RESTO", mint),
           sFader (p.apvts, ids::sGain, ids::listenS, "S", amber),
           ambience (p.apvts, ids::keepAmbience, "Mantener ambiente de sala"),
@@ -191,7 +229,7 @@ public:
             b.getProperties().set ("tracking", 1.0f);
             b.setClickingTogglesState (true);
             b.setToggleState (true, juce::dontSendNotification);
-            b.onClick = [this, &b, &flag] { flag = b.getToggleState(); wave.repaint(); };
+            b.onClick = [this, &b, &flag] { flag = b.getToggleState(); wave.invalidate(); };
             addAndMakeVisible (b);
         };
         chip (chipLevel, "NIVEL", wave.showLevel);
@@ -213,6 +251,11 @@ public:
         cleanFader.onValueChange = [this] { repaint (cleanBox.toNearestInt()); };
         addAndMakeVisible (cleanFader);
         cleanAttachment = std::make_unique<APVTS::SliderAttachment> (proc.apvts, ids::cleanAmount, cleanFader);
+
+        // ---- tuerquita: Tone/Noise y Crossfade son avanzados, se muestran solo si se piden
+        gear.onClick = [this] { proc.apvts.state.setProperty ("showAdvancedS", gear.getToggleState(), nullptr); resized(); repaint(); };
+        gear.setToggleState ((bool) proc.apvts.state.getProperty ("showAdvancedS", false), juce::dontSendNotification);
+        addAndMakeVisible (gear);
 
         // ---- analizar
         analyse.setButtonText ("ANALIZAR PISTA");
@@ -254,11 +297,11 @@ public:
             g.setColour (text);
             drawSpaced (g, "VOCAL PRO", badge, f.ui (19.0f, true), 4.0f, juce::Justification::centred);
         }
-        g.setColour (juce::Colour (0xff7e93a8));
+        g.setColour (juce::Colour (0xffc8d3de));
         drawSpaced (g, "ARA VOCAL LEVELER  " + dot + "  SOFT GATE  " + dot + "  SIBILANCE", { 88, 52, 320, 14 }, f.label (10.0f), 3.0f, juce::Justification::centredLeft);
 
         g.setColour (juce::Colour (0xff1f2b39)); g.fillRect (W - 188.0f, 18.0f, 1.0f, 36.0f);
-        g.setColour (juce::Colour (0xff7e93a8));
+        g.setColour (juce::Colour (0xffc8d3de));
         drawSpaced (g, "DESIGNED BY", { W - 180, 12, 154, 12 }, f.label (9.5f), 3.0f, juce::Justification::centredRight);
         {
             juce::GlyphArrangement sig; sig.addLineOfText (f.signature (32.0f), "Nacho Peace", 0, 0);
@@ -396,11 +439,26 @@ public:
         ambience.setBounds (G.x + 18, y0 + 246, 337, 24);
         hardCut.setBounds (G.x + 18, y0 + 278, 337, 24);
 
-        brightness.setBounds (S.x + 14, y0 + 44, 52, 270);
-        rest.setBounds (S.x + 80, y0 + 44, 64, 270);
-        sFader.setBounds (S.x + 152, y0 + 44, 64, 270);
-        tone.setBounds (S.x + 232, y0 + 60, 124, 96);
-        crossfade.setBounds (S.x + 232, y0 + 180, 124, 96);
+        gear.setBounds ((int) sibPanel.getRight() - 46, y0 + 10, 30, 28);
+        const bool adv = gear.getToggleState();
+        tone.setVisible (adv); crossfade.setVisible (adv);
+        if (adv)
+        {
+            brightness.setBounds (S.x + 8, y0 + 44, 66, 270);
+            rest.setBounds (S.x + 84, y0 + 44, 64, 270);
+            sFader.setBounds (S.x + 156, y0 + 44, 64, 270);
+            tone.setBounds (S.x + 232, y0 + 60, 124, 96);
+            crossfade.setBounds (S.x + 232, y0 + 180, 124, 96);
+        }
+        else
+        {
+            // sin avanzados: brillo, Resto y S centrados en el modulo
+            const int groupW = 66 + 24 + 64 + 24 + 64;
+            const int gx = (int) (sibPanel.getCentreX() - groupW * 0.5f);
+            brightness.setBounds (gx, y0 + 44, 66, 270);
+            rest.setBounds (gx + 90, y0 + 44, 64, 270);
+            sFader.setBounds (gx + 178, y0 + 44, 64, 270);
+        }
 
         analyse.setBounds (W - 448, H - footerH + 10, 220, 46);
     }
@@ -460,6 +518,7 @@ private:
     juce::Slider cleanFader;
     std::unique_ptr<APVTS::SliderAttachment> cleanAttachment;
     juce::TextButton analyse;
+    GearButton gear;
 
     juce::Rectangle<float> wavePanel, levelPanel, gatePanel, sibPanel, cleanBox, presetFrame;
     juce::String trackInfo, latencyText;
@@ -481,7 +540,7 @@ UnityVocalProAudioProcessorEditor::UnityVocalProAudioProcessorEditor (UnityVocal
     canvas->sendLookAndFeelChange();
 
     // ventana libre: se estira a lo ancho, a lo alto o a pantalla completa
-    setResizable (true, true);
+    setResizable (true, false);   // sin esquina propia: la ventana la estira el DAW (evita la zona negra al achicar)
     // minimo bajo: el plugin se adapta siempre a la ventana que le de el DAW (Studio Pro da ventanas ARA angostas)
     setResizeLimits (400, 280, 7680, 4320);
     setSize (kWidth * 4 / 5, kHeight * 4 / 5);

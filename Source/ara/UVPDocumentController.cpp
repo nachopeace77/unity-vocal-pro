@@ -164,6 +164,22 @@ bool UVPPlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     const juce::SpinLock::ScopedTryLockType planTry (planLock);
 
+    // cabezal (tambien con el transporte detenido): donde cae dentro de la toma
+    {
+        double ph = -1.0;
+        for (auto* region : getPlaybackRegions())
+        {
+            const auto playbackRange = region->getSampleRange (sampleRate, juce::ARAPlaybackRegion::IncludeHeadAndTail::no);
+            if (timeInSamples >= playbackRange.getStart() && timeInSamples < playbackRange.getEnd())
+            {
+                ph = (double) (timeInSamples - playbackRange.getStart() + region->getStartInAudioModificationSamples()) / sampleRate;
+                break;
+            }
+        }
+        playheadSec.store (ph);
+    }
+    float bright = -1.0f;
+
     if (positionInfo.getIsPlaying() && numSamples <= maxBlock)
     {
         const auto blockRange = juce::Range<juce::int64>::withStartAndLength (timeInSamples, numSamples);
@@ -200,7 +216,11 @@ bool UVPPlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 {
                     plan = p->second.plan.get();
                     if (p->second.features != nullptr)
+                    {
                         st.renderer.setNoiseProfile (&p->second.features->noiseProfile);
+                        bright = std::max (bright, brightnessAt (*p->second.features, renderRange.getStart() + offset, (int) renderRange.getLength()));
+                        autoBright.store (p->second.features->autoBrightness);
+                    }
                 }
             }
 
@@ -230,6 +250,7 @@ bool UVPPlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer, juce::
     if (! didRender)
         buffer.clear();
 
+    nowBright.store (bright);
     return success;
 }
 

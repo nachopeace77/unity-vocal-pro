@@ -82,7 +82,7 @@ public:
             g.drawText (slider.getTextFromValue (slider.getValue()), r.removeFromTop (17), juce::Justification::centred);
         }
         g.setColour (muted);
-        drawSpaced (g, label, r.removeFromTop (15), f.label (11.0f), 1.5f, juce::Justification::centred);
+        drawSpaced (g, label, r.removeFromTop (16), f.label (12.0f), 1.5f, juce::Justification::centred);
     }
 
     juce::Slider slider;
@@ -207,11 +207,12 @@ private:
 
 //==============================================================================
 /** Barra Bright / Dark (como splitS). En el centro = calibrado automatico para esta voz. */
-class BrightnessSlider final : public juce::Component
+class BrightnessSlider final : public juce::Component, private juce::Timer
 {
 public:
-    explicit BrightnessSlider (APVTS& state)
+    explicit BrightnessSlider (UnityVocalProAudioProcessor& p) : proc (p)
     {
+        auto& state = p.apvts;
         slider.setSliderStyle (juce::Slider::LinearVertical);
         slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         slider.getProperties().set ("led", theme::amber.toString());
@@ -220,9 +221,15 @@ public:
         slider.setTooltip ("Bright/Dark: en el centro (AUTO) se calibra solo con tu voz. Arriba detecta solo las S mas brillantes; abajo detecta mas. Doble clic = AUTO");
         addAndMakeVisible (slider);
         attachment = std::make_unique<APVTS::SliderAttachment> (state, ids::brightness, slider);
+        startTimerHz (30);
     }
 
-    void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (18).withTrimmedBottom (34)); }
+    void resized() override
+    {
+        auto r = getLocalBounds().withTrimmedTop (18).withTrimmedBottom (34);
+        meterArea = r.removeFromLeft (16).toFloat();
+        slider.setBounds (r);
+    }
 
     void paint (juce::Graphics& g) override
     {
@@ -237,6 +244,27 @@ public:
         g.setColour (std::abs (v) < 0.5f ? mint : amber);
         g.setFont (f.number (11.5f));
         g.drawText (std::abs (v) < 0.5f ? juce::String ("AUTO") : (v > 0 ? "+" : "") + juce::String (juce::roundToInt (v)), bottom, juce::Justification::centred);
+
+        // barra de brillo en vivo (como splitS): azul = resto, naranja = lo que pasa del umbral (S)
+        const auto sb = slider.getBounds().toFloat();
+        auto slot = juce::Rectangle<float> (meterArea.getCentreX() - 4, sb.getY() + 4, 8, sb.getHeight() - 8);
+        g.setColour (juce::Colour (0xff05080b)); g.fillRoundedRectangle (slot, 4.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (slot, 4.0f, 1.0f);
+        if (level > -99.0f)
+        {
+            const float yLevel = sb.getY() + (float) slider.getPositionOfValue (level);
+            const float yThr = sb.getY() + (float) slider.getPositionOfValue (v);
+            auto bar = slot.reduced (1.5f).withTop (juce::jlimit (slot.getY() + 1.5f, slot.getBottom() - 1.5f, yLevel));
+            auto restPart = bar.withTop (juce::jmax (bar.getY(), yThr));
+            auto sPart = bar.withBottom (juce::jmax (bar.getY(), juce::jmin (bar.getBottom(), yThr)));
+            g.setColour (blue.withAlpha (0.35f)); g.fillRoundedRectangle (restPart.expanded (2.0f), 3.0f);
+            g.setColour (blue); g.fillRoundedRectangle (restPart, 2.5f);
+            if (sPart.getHeight() > 0.5f)
+            {
+                g.setColour (amber.withAlpha (0.4f)); g.fillRoundedRectangle (sPart.expanded (2.0f), 3.0f);
+                g.setColour (amber); g.fillRoundedRectangle (sPart, 2.5f);
+            }
+        }
     }
 
     void paintOverChildren (juce::Graphics& g) override
@@ -252,7 +280,62 @@ public:
     juce::Slider slider;
 
 private:
+    void timerCallback() override
+    {
+        // brillo de lo que suena ahora, en la misma escala de la barra (0 = calibrado de esta voz)
+        const float hf = proc.status.nowBrightness.load();
+        const float autoB = juce::jmax (0.01f, proc.status.liveAutoBrightness.load());
+        float target = -100.0f;
+        if (hf > 0.0f) target = juce::jlimit (-100.0f, 100.0f, std::log10 (hf / autoB) / 0.6f * 100.0f);
+        const bool sounding = hf >= 0.0f;
+        float next = level;
+        if (! sounding) next = -100.0f;
+        else if (target >= level || level < -99.0f) next = target;      // sube al instante
+        else next = juce::jmax (target, level - 12.0f);                  // baja suave
+        if (! sounding && level <= -99.0f) return;
+        if (std::abs (next - level) > 0.2f || (! sounding)) { level = sounding ? next : -100.0f; repaint(); }
+    }
+
+    UnityVocalProAudioProcessor& proc;
     std::unique_ptr<APVTS::SliderAttachment> attachment;
+    juce::Rectangle<float> meterArea;
+    float level = -100.0f;
+};
+
+//==============================================================================
+/** Tuerquita para mostrar / ocultar los ajustes avanzados (como en splitS). */
+class GearButton final : public juce::Button
+{
+public:
+    GearButton() : juce::Button ("avanzado") { setClickingTogglesState (true); setTooltip ("Ajustes avanzados de S (Tone/Noise y Crossfade)"); }
+
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        using namespace theme;
+        auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (juce::Colour (0xff0b1117)); g.fillRoundedRectangle (r, 6.0f);
+        g.setColour (getToggleState() ? amber.withAlpha (0.8f) : border); g.drawRoundedRectangle (r, 6.0f, 1.0f);
+        const auto c = r.getCentre();
+        const float ro = juce::jmin (r.getWidth(), r.getHeight()) * 0.34f, ri = ro * 0.72f;
+        juce::Path gear;
+        const int teeth = 8;
+        for (int i = 0; i < teeth * 2; ++i)
+        {
+            const float a0 = juce::MathConstants<float>::twoPi * (float) i / (float) (teeth * 2);
+            const float a1 = juce::MathConstants<float>::twoPi * (float) (i + 1) / (float) (teeth * 2);
+            const float rad = (i % 2 == 0) ? ro : ri;
+            if (i == 0) gear.startNewSubPath (c.x + rad * std::sin (a0), c.y - rad * std::cos (a0));
+            else gear.lineTo (c.x + rad * std::sin (a0), c.y - rad * std::cos (a0));
+            gear.lineTo (c.x + rad * std::sin (a1), c.y - rad * std::cos (a1));
+        }
+        gear.closeSubPath();
+        gear.addEllipse (juce::Rectangle<float> (ri * 0.9f, ri * 0.9f).withCentre (c));
+        gear.setUsingNonZeroWinding (false);
+        juce::Colour col = getToggleState() ? amber : (over ? theme::text : theme::muted);
+        if (down) col = col.darker (0.2f);
+        g.setColour (col);
+        g.fillPath (gear);
+    }
 };
 
 //==============================================================================
@@ -439,17 +522,29 @@ private:
 class WaveformView final : public juce::Component, private juce::Timer
 {
 public:
-    explicit WaveformView (UnityVocalProAudioProcessor& p) : proc (p) { startTimerHz (20); }
+    explicit WaveformView (UnityVocalProAudioProcessor& p) : proc (p) { startTimerHz (30); }
 
     bool showLevel = true, showSilence = true, showS = true;
 
     void paint (juce::Graphics& g) override;
+    void resized() override { invalidate(); }
+    /** Vuelve a dibujar la onda (cambio de datos o de capas visibles). */
+    void invalidate() { cacheValid = false; repaint(); }
 
 private:
+    void paintContent (juce::Graphics& g);
+    juce::Rectangle<float> plotArea() const;
+
     void timerCallback() override
     {
         const int v = proc.displayVersion.load();
         const int st = proc.status.state.load();
+        const double ph = proc.status.playheadSec.load();
+        if (std::abs (ph - lastPlayhead) > 0.004 || (ph < 0.0) != (lastPlayhead < 0.0))
+        {
+            lastPlayhead = ph;
+            if (st != UnityVocalProAudioProcessor::stateLive) repaint();
+        }
         if (st == UnityVocalProAudioProcessor::stateLive)
         {
             history[(size_t) histPos] = { proc.meterInDb.load(), proc.meterGainDb.load() };
@@ -460,7 +555,7 @@ private:
         {
             lastVersion = v; lastState = st;
             data = proc.getDisplayData();
-            repaint();
+            invalidate();
         }
     }
 
@@ -469,5 +564,9 @@ private:
     int lastVersion = -1, lastState = -1;
     std::array<std::pair<float, float>, 240> history {};
     int histPos = 0;
+    juce::Image cache;
+    bool cacheValid = false;
+    float cacheScale = 0.0f;
+    double lastPlayhead = -1.0;
 };
 } // namespace uvp

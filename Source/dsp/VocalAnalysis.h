@@ -77,6 +77,8 @@ struct Phrase
     bool isReference = false;    // frase mas cercana al nivel tipico de la voz
 };
 
+/** Brillo (relacion de agudos) de la toma alrededor de una muestra, para la barra Bright/Dark en vivo.
+    Devuelve 0 si ahi no hay voz (silencio). */
 struct GainPlan
 {
     double sampleRate = 48000.0;
@@ -109,4 +111,17 @@ GainPlan computePlan (const VocalFeatures& features, const AnalysisSettings& set
 float brightnessThresholdFor (float autoThreshold, float brightness) noexcept;
 /** Convierte Tone/Noise (0..1) en el umbral de planitud espectral. */
 float flatnessThresholdFor (float tone) noexcept;
+
+/** Brillo (relacion de agudos) de la toma alrededor de una muestra, para la barra Bright/Dark en vivo.
+    Devuelve 0 si ahi no hay voz (silencio). */
+inline float brightnessAt (const VocalFeatures& f, int64_t sample, int num) noexcept
+{
+    if (f.hop <= 0 || f.frames.empty() || sample < 0) return 0.0f;
+    const auto a = (size_t) (sample / f.hop), b = (size_t) ((sample + std::max (1, num)) / f.hop) + 1;
+    float best = 0.0f;
+    for (size_t i = a; i < b && i < f.frames.size(); ++i)
+        if (f.frames[i].rmsDb > f.noiseFloorDb + 6.0f && f.frames[i].rmsDb > -86.0f)
+            best = std::max (best, f.frames[i].hfRatio);
+    return best;
+}
 } // namespace uvp

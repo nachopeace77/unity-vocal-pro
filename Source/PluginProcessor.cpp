@@ -136,6 +136,9 @@ void UnityVocalProAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
             renderer->setRenderOptions (readRenderOptions (bypassed));
             processBlockForARA (buffer, isRealtime(), getPlayHead());
             g = renderer->getLastGainDb();
+            status.playheadSec = renderer->getPlayheadSec();
+            status.nowBrightness = renderer->getNowBrightness();
+            status.liveAutoBrightness = renderer->getAutoBrightness();
         }
         updateMeters (buffer, buffer, g);   // en ARA la entrada real es la toma: IN = OUT - GAIN
         return;
@@ -145,7 +148,13 @@ void UnityVocalProAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
     const auto mode = (Mode) juce::roundToInt (pMode->load());
     float g = 0.0f;
     if (mode == Mode::transfer) { processTransfer (buffer, bypassed); g = transferRendering ? transferRenderer.getLastGainDb() : 0.0f; }
-    else                        { runLive (buffer, bypassed); g = live.getCurrentGainDb(); }
+    else
+    {
+        runLive (buffer, bypassed); g = live.getCurrentGainDb();
+        status.nowBrightness = live.getNowBrightness();
+        status.liveAutoBrightness = 0.35f;
+        status.playheadSec = -1.0;
+    }
     updateMeters (inputCopy, buffer, g);
 }
 
@@ -204,6 +213,9 @@ void UnityVocalProAudioProcessor::processTransfer (juce::AudioBuffer<float>& buf
     const auto t = pos.getTimeInSamples().orFallback (0);
     const bool isCapturing = pCapture->load() > 0.5f;
     transferRendering = false;
+    // la toma de Transfer empieza en el segundo 0 de la cancion
+    status.playheadSec = (! isCapturing && capEnd.load() > 0 && t >= 0 && t < capEnd.load()) ? (double) t / getSampleRate() : -1.0;
+    status.nowBrightness = -1.0f;
 
     if (isCapturing)
     {
@@ -236,7 +248,11 @@ void UnityVocalProAudioProcessor::processTransfer (juce::AudioBuffer<float>& buf
     if (b <= a) return;
 
     if (transferPlanFeatures != nullptr)
+    {
         transferRenderer.setNoiseProfile (&transferPlanFeatures->noiseProfile);
+        status.nowBrightness = uvp::brightnessAt (*transferPlanFeatures, a, (int) (b - a));
+        status.liveAutoBrightness = transferPlanFeatures->autoBrightness;
+    }
 
     const auto* cap = capture.data();
     const auto capSize = (juce::int64) capture.size();

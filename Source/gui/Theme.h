@@ -20,9 +20,9 @@ inline const juce::Colour cyan      { 0xff3bc4ee };
 inline const juce::Colour mint      { 0xff2ef2c9 };
 inline const juce::Colour amber     { 0xfff5b544 };
 inline const juce::Colour text      { 0xffe8eef5 };
-inline const juce::Colour textSoft  { 0xffc9d5e1 };
-inline const juce::Colour muted     { 0xff8fa3b8 };
-inline const juce::Colour dim       { 0xff6f8499 };
+inline const juce::Colour textSoft  { 0xfff2f6fa };
+inline const juce::Colour muted     { 0xffdbe4ed };
+inline const juce::Colour dim       { 0xffb7c5d3 };
 inline const juce::Colour silence   { 0xff3a4757 };
 
 struct Fonts

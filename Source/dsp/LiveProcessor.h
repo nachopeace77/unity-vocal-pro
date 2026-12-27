@@ -122,6 +122,7 @@ public:
     /** Boton ANALIZAR en Live: olvida la referencia aprendida y vuelve a aprender. */
     void requestRelearn() noexcept { relearn.store (true); }
     float getCurrentGainDb() const noexcept { return currentGainDb.load(); }
+    float getNowBrightness() const noexcept { return nowBright.load(); }
 
     float getReferenceDb() const noexcept { return referenceDb.load(); }
     float getNoiseFloorDb() const noexcept { return noiseFloorShared.load(); }
@@ -159,6 +160,7 @@ private:
         noiseFloorShared.store (floorDb);
 
         const bool sib = rmsDb > floorDb + 6.0f && rmsDb > -86.0f && hf > hfThr;
+        nowBright.store (rmsDb > floorDb + 6.0f && rmsDb > -86.0f ? hf : 0.0f);
         const bool voiceNow = (rmsDb > std::max (floorDb + 10.0f, -65.0f)) || sib;
         if (voiceNow) voiceHold = holdFrames;
         const bool voice = voiceNow || voiceHold-- > 0;
@@ -213,7 +215,7 @@ private:
     bool curIsSib = false;
     std::array<Decision, 128> decisions {};
     size_t decW = 0, decCount = 0;
-    std::atomic<float> referenceDb { -10.5f }, noiseFloorShared { -90.0f }, currentGainDb { 0.0f };
+    std::atomic<float> referenceDb { -10.5f }, noiseFloorShared { -90.0f }, currentGainDb { 0.0f }, nowBright { -1.0f };
     std::atomic<bool> relearn { false };
 };
 } // namespace uvp

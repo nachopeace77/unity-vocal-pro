@@ -62,6 +62,9 @@ public:
         std::atomic<float> brightnessThreshold { 0.35f }, autoBrightness { 0.35f };
         std::atomic<int> phrases { 0 }, sibilants { 0 }, latencySamples { 0 };
         std::atomic<bool> referenceFound { false }, araBound { false };
+        std::atomic<double> playheadSec { -1.0 };            // cabezal dentro de la toma analizada
+        std::atomic<float> nowBrightness { -1.0f };           // brillo de lo que suena ahora (-1 = nada)
+        std::atomic<float> liveAutoBrightness { 0.35f };      // brillo calibrado que usa la barra
     } status;
 
     /** Lo que dibuja el editor de onda (se arma en el hilo de mensajes). */

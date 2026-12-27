@@ -77,6 +77,12 @@ public:
     /** Ganancia aplicada en el ultimo bloque (para el medidor GAIN). */
     float getLastGainDb() const noexcept { return lastGainDb.load(); }
 
+    /** Cabezal: posicion dentro de la toma en segundos (-1 si el cabezal esta fuera de la region). */
+    double getPlayheadSec() const noexcept { return playheadSec.load(); }
+    /** Brillo de la voz que suena ahora (-1 = nada sonando) y brillo calibrado de esa toma. */
+    float getNowBrightness() const noexcept { return nowBright.load(); }
+    float getAutoBrightness() const noexcept { return autoBright.load(); }
+
 private:
     struct SourceState
     {
@@ -97,6 +103,8 @@ private:
     std::map<juce::ARAAudioSource*, PlanEntry> plans;
     RenderOptions options;
     std::atomic<float> lastGainDb { 0.0f };
+    std::atomic<double> playheadSec { -1.0 };
+    std::atomic<float> nowBright { -1.0f }, autoBright { 0.35f };
     double sampleRate = 48000.0;
     int maxBlock = 512, numChannels = 2;
     juce::AudioBuffer<float> mixBuffer;
