@@ -103,10 +103,14 @@ public:
                 dst[i] = addToOutput ? dst[i] + y : y;
             }
         }
+        lastGainDb = (plan != nullptr && ! opt.bypass) ? 20.0f * std::log10 (std::max (1.0e-6f, plan->gainAt (sourceStart + num - 1))) : 0.0f;
         return ok;
     }
 
+    float getLastGainDb() const noexcept { return lastGainDb; }
+
 private:
+    float lastGainDb = 0.0f;
     int channels = 2, latency = 1024;
     std::vector<NoiseReducer> reducers;
     juce::AudioBuffer<float> scratch;

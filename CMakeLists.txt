@@ -49,10 +49,22 @@ juce_add_plugin(UnityVocalPro
     IS_ARA_EFFECT               TRUE
     ARA_TRANSFORMATION_FLAGS    kARAPlaybackTransformationNoChanges)
 
+juce_add_binary_data(UnityVocalProData
+    SOURCES
+        Resources/unity-onda.png
+        Resources/fonts/Barlow-Regular.ttf
+        Resources/fonts/Barlow-SemiBold.ttf
+        Resources/fonts/Barlow-Bold.ttf
+        Resources/fonts/BarlowCondensed-SemiBold.ttf
+        Resources/fonts/JetBrainsMono.ttf
+        Resources/fonts/GreatVibes-Regular.ttf)
+
 target_sources(UnityVocalPro
     PRIVATE
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
+        Source/gui/LookAndFeel3D.cpp
+        Source/gui/Components.cpp
         Source/dsp/VocalAnalysis.cpp
         Source/ara/UVPDocumentController.cpp)
 
@@ -67,6 +79,7 @@ target_compile_definitions(UnityVocalPro
 
 target_link_libraries(UnityVocalPro
     PRIVATE
+        UnityVocalProData
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -83,4 +96,14 @@ if(UVP_BUILD_TESTS)
     target_compile_definitions(UvpTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(UvpTests PRIVATE juce::juce_dsp juce::juce_audio_basics
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()
+
+# Captura de la interfaz con una voz de prueba (-DUVP_SNAPSHOT_TOOL=ON, no se compila en CI)
+option(UVP_SNAPSHOT_TOOL "Herramienta de capturas de la interfaz" OFF)
+if(UVP_SNAPSHOT_TOOL)
+    juce_add_console_app(UvpSnapshot PRODUCT_NAME "UvpSnapshot")
+    target_sources(UvpSnapshot PRIVATE Tools/Snapshot.cpp "${juce_SOURCE_DIR}/modules/juce_audio_plugin_client/juce_audio_plugin_client_ARA.cpp")
+    target_include_directories(UvpSnapshot PRIVATE Source "${juce_SOURCE_DIR}/modules" "${ara_sdk_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/UnityVocalPro_artefacts/JuceLibraryCode" "${CMAKE_BINARY_DIR}/juce_binarydata_UnityVocalProData/JuceLibraryCode")
+    target_link_libraries(UvpSnapshot PRIVATE UnityVocalPro)
+    target_compile_definitions(UvpSnapshot PRIVATE $<TARGET_PROPERTY:UnityVocalPro,COMPILE_DEFINITIONS>)
 endif()

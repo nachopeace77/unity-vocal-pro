@@ -1,10 +1,10 @@
 // Unity Vocal Pro - Peace Audio Labs
-// Interfaz provisional: todos los parametros + estado del analisis.
-// La interfaz premium (perillas 3D, onda completa) se hace sobre esta base en la fase 2.
+// Interfaz premium: misma distribucion del diseno aprobado (1280 x 840), escalable.
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include "gui/Components.h"
 
 class UnityVocalProAudioProcessorEditor final : public juce::AudioProcessorEditor,
                                               #if JucePlugin_Enable_ARA
@@ -16,15 +16,18 @@ public:
     explicit UnityVocalProAudioProcessorEditor (UnityVocalProAudioProcessor&);
     ~UnityVocalProAudioProcessorEditor() override;
 
-    void paint (juce::Graphics&) override;
     void resized() override;
 
+    static constexpr int kWidth = 1280, kHeight = 840;
+
 private:
+    class Canvas;
     void timerCallback() override;
 
     UnityVocalProAudioProcessor& proc;
-    juce::GenericAudioProcessorEditor generic;
-    juce::String statusText;
+    uvp::LookAndFeel3D laf;
+    std::unique_ptr<Canvas> canvas;
+    juce::TooltipWindow tooltips { this, 600 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UnityVocalProAudioProcessorEditor)
 };

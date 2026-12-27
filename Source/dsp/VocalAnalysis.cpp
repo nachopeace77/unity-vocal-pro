@@ -361,6 +361,7 @@ GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
         plan.gain[i] = dbToGain (lvl + sibDb[i]) * gateLin[i];
     }
 
+    plan.levelDb = levelDb;
     plan.sibilant = std::move (sib);
     for (size_t i = 0; i < n; ++i)
         if (plan.sibilant[i] && (i == 0 || ! plan.sibilant[i - 1])) ++plan.numSibilants;

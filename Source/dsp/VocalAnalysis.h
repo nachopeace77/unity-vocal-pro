@@ -73,6 +73,7 @@ struct GainPlan
     double sampleRate = 48000.0;
     int hop = 240;
     std::vector<float> gain;            // ganancia lineal por bloque (nivel + silencios + S)
+    std::vector<float> levelDb;         // solo la curva de nivel (para dibujarla)
     std::vector<uint8_t> sibilant;      // 1 = bloque de S
     std::vector<Phrase> phrases;
 

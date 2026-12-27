@@ -223,6 +223,7 @@ bool UVPPlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 didRender = true;
             }
             success &= st.renderer.render (read, startInSource, num, buffer, startInBuffer, true, plan, options);
+            lastGainDb.store (st.renderer.getLastGainDb());
         }
     }
 

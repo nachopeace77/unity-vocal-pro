@@ -69,6 +69,9 @@ void UnityVocalProAudioProcessor::prepareToPlay (double sampleRate, int samplesP
     const int ch = getTotalNumOutputChannels();
 
     live.prepare (sampleRate, samplesPerBlock, ch);
+    inMeter.prepare (sampleRate);
+    outMeter.prepare (sampleRate);
+    inputCopy.setSize (juce::jmax (1, ch), samplesPerBlock);
     transferRenderer.prepare (sampleRate, samplesPerBlock, 1);
 
    #if JucePlugin_Enable_ARA
@@ -116,19 +119,51 @@ void UnityVocalProAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
     for (int c = getTotalNumInputChannels(); c < getTotalNumOutputChannels(); ++c)
         buffer.clear (c, 0, buffer.getNumSamples());
 
+    const int n = juce::jmin (buffer.getNumSamples(), inputCopy.getNumSamples());
+    for (int c = 0; c < juce::jmin (buffer.getNumChannels(), inputCopy.getNumChannels()); ++c)
+        inputCopy.copyFrom (c, 0, buffer, c, 0, n);
+
    #if JucePlugin_Enable_ARA
     if (isBoundToARA())
     {
+        float g = 0.0f;
         if (auto* renderer = getPlaybackRenderer<UVPPlaybackRenderer>())
+        {
             renderer->setRenderOptions (readRenderOptions (bypassed));
-        processBlockForARA (buffer, isRealtime(), getPlayHead());
+            processBlockForARA (buffer, isRealtime(), getPlayHead());
+            g = renderer->getLastGainDb();
+        }
+        updateMeters (buffer, buffer, g);   // en ARA la entrada real es la toma: IN = OUT - GAIN
         return;
     }
    #endif
 
     const auto mode = (Mode) juce::roundToInt (pMode->load());
-    if (mode == Mode::transfer) processTransfer (buffer, bypassed);
-    else                        runLive (buffer, bypassed);   // Live, o ARA en un DAW sin ARA
+    float g = 0.0f;
+    if (mode == Mode::transfer) { processTransfer (buffer, bypassed); g = transferRendering ? transferRenderer.getLastGainDb() : 0.0f; }
+    else                        { runLive (buffer, bypassed); g = live.getCurrentGainDb(); }
+    updateMeters (inputCopy, buffer, g);
+}
+
+void UnityVocalProAudioProcessor::updateMeters (const juce::AudioBuffer<float>& in, const juce::AudioBuffer<float>& out, float gainDb)
+{
+    const int n = juce::jmin (in.getNumSamples(), out.getNumSamples());
+    const int ci = juce::jmax (1, in.getNumChannels()), co = juce::jmax (1, out.getNumChannels());
+    const bool sameBuffer = &in == &out;
+    for (int i = 0; i < n; ++i)
+    {
+        double a = 0.0, b = 0.0;
+        for (int c = 0; c < co; ++c) b += out.getSample (c, i);
+        outMeter.push (b / co);
+        if (! sameBuffer)
+        {
+            for (int c = 0; c < ci; ++c) a += in.getSample (c, i);
+            inMeter.push (a / ci);
+        }
+    }
+    meterOutDb = outMeter.getDb();
+    meterInDb = sameBuffer ? outMeter.getDb() - gainDb : inMeter.getDb();
+    meterGainDb = gainDb;
 }
 
 void UnityVocalProAudioProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -164,6 +199,7 @@ void UnityVocalProAudioProcessor::processTransfer (juce::AudioBuffer<float>& buf
     const bool playing = pos.getIsPlaying();
     const auto t = pos.getTimeInSamples().orFallback (0);
     const bool isCapturing = pCapture->load() > 0.5f;
+    transferRendering = false;
 
     if (isCapturing)
     {
@@ -214,6 +250,7 @@ void UnityVocalProAudioProcessor::processTransfer (juce::AudioBuffer<float>& buf
     // la parte capturada se reproduce desde la toma (latencia cero); el resto pasa sin tocar
     transferRenderer.render (read, a, (int) (b - a), buffer, (int) (a - t), false,
                              transferPlan.get(), readRenderOptions (bypassed));
+    transferRendering = true;
 }
 
 //==============================================================================
@@ -285,6 +322,7 @@ void UnityVocalProAudioProcessor::updateAraPlans (const AnalysisSettings& s)
 
         auto plan = std::make_shared<GainPlan> (computePlan (*features, s));
         publishPlanStatus (*plan);
+        publishDisplay (*features, *plan);
         renderer->setPlan (source, std::move (plan), features);
         key.version = source->getFeaturesVersion();
         key.settings = s;
@@ -355,6 +393,7 @@ void UnityVocalProAudioProcessor::updateTransfer (const AnalysisSettings& s)
     {
         auto plan = std::make_shared<GainPlan> (computePlan (*transferFeatures, s));
         publishPlanStatus (*plan);
+        publishDisplay (*transferFeatures, *plan);
         {
             const juce::SpinLock::ScopedLockType sl (transferLock);
             transferPlan = std::move (plan);
@@ -365,6 +404,115 @@ void UnityVocalProAudioProcessor::updateTransfer (const AnalysisSettings& s)
     }
 
     status.state = transferJobRunning.load() ? stateAnalysing : (transferPlan != nullptr ? stateReady : stateIdle);
+}
+
+//==============================================================================
+std::shared_ptr<const UnityVocalProAudioProcessor::DisplayData> UnityVocalProAudioProcessor::getDisplayData() const
+{
+    const juce::SpinLock::ScopedLockType sl (displayLock);
+    return displayData;
+}
+
+void UnityVocalProAudioProcessor::publishDisplay (const VocalFeatures& f, const GainPlan& plan)
+{
+    auto d = std::make_shared<DisplayData>();
+    const size_t frames = f.frames.size();
+    if (frames == 0) return;
+    const size_t cols = std::min<size_t> (frames, 2400);
+    d->durationSec = (double) f.numSamples / f.sampleRate;
+    d->peakDb.assign (cols, -150.0f); d->gainDb.assign (cols, 0.0f);
+    d->sibilant.assign (cols, 0); d->voiced.assign (cols, 0);
+
+    for (size_t c = 0; c < cols; ++c)
+    {
+        const size_t a = c * frames / cols, b = std::max (a + 1, (c + 1) * frames / cols);
+        float pk = -150.0f; double g = 0.0; uint8_t sb = 0;
+        for (size_t i = a; i < b && i < frames; ++i)
+        {
+            pk = std::max (pk, f.frames[i].peakDb);
+            g += i < plan.levelDb.size() ? plan.levelDb[i] : 0.0f;
+            if (i < plan.sibilant.size() && plan.sibilant[i]) sb = 1;
+        }
+        d->peakDb[c] = pk;
+        d->gainDb[c] = (float) (g / (double) (b - a));
+        d->sibilant[c] = sb;
+    }
+
+    for (auto& ph : plan.phrases)
+    {
+        d->phrases.push_back ({ ph.start / f.sampleRate, ph.end / f.sampleRate, ph.levelDb, ph.gainDb, ph.isReference });
+        const auto c0 = (size_t) (ph.start / f.sampleRate / d->durationSec * (double) cols);
+        const auto c1 = (size_t) (ph.end / f.sampleRate / d->durationSec * (double) cols);
+        for (size_t c = c0; c < std::min (cols, c1 + 1); ++c) d->voiced[c] = 1;
+    }
+    d->targetDb = plan.targetDb;
+    d->referenceDb = plan.referenceDb;
+    d->referenceFound = plan.referenceFound;
+
+    {
+        const juce::SpinLock::ScopedLockType sl (displayLock);
+        displayData = std::move (d);
+    }
+    ++displayVersion;
+}
+
+void UnityVocalProAudioProcessor::analyseButtonPressed()
+{
+   #if JucePlugin_Enable_ARA
+    if (isBoundToARA())
+    {
+        if (auto* renderer = getPlaybackRenderer<UVPPlaybackRenderer>())
+            for (auto* region : renderer->getPlaybackRegions())
+                if (auto* src = dynamic_cast<UVPAudioSource*> (region->getAudioModification()->getAudioSource()))
+                    src->reanalyse();
+        araPlanKeys.clear();
+        return;
+    }
+   #endif
+
+    const auto mode = (Mode) juce::roundToInt (pMode->load());
+    if (mode == Mode::transfer)
+    {
+        auto* p = apvts.getParameter (ids::transferCapture);
+        p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.0f : 1.0f); // escuchar <-> analizar
+    }
+    else
+    {
+        live.requestRelearn();
+    }
+}
+
+juce::StringArray UnityVocalProAudioProcessor::getFactoryPresetNames()
+{
+    return { "Rap - Voz principal", "Balada - Intimo", "Coros y dobles", "Podcast" };
+}
+
+void UnityVocalProAudioProcessor::loadFactoryPreset (int index)
+{
+    struct V { const char* id; float value; };
+    static const std::vector<std::vector<V>> presets {
+        { { ids::resolution, 0 }, { ids::speed, 75 }, { ids::smoothing, 30 }, { ids::maxRange, 12 },
+          { ids::attenuation, -12 }, { ids::fade, 50 }, { ids::protection, 70 }, { ids::sGain, -5 }, { ids::restGain, 0 }, { ids::sensitivity, 65 } },
+        { { ids::resolution, 0 }, { ids::speed, 45 }, { ids::smoothing, 80 }, { ids::maxRange, 9 },
+          { ids::attenuation, -8 }, { ids::fade, 90 }, { ids::protection, 110 }, { ids::sGain, -3 }, { ids::restGain, 0 }, { ids::sensitivity, 55 } },
+        { { ids::resolution, 0 }, { ids::speed, 50 }, { ids::smoothing, 60 }, { ids::maxRange, 9 },
+          { ids::attenuation, -14 }, { ids::fade, 70 }, { ids::protection, 80 }, { ids::sGain, -6 }, { ids::restGain, 0 }, { ids::sensitivity, 70 } },
+        { { ids::resolution, 1 }, { ids::speed, 60 }, { ids::smoothing, 45 }, { ids::maxRange, 12 },
+          { ids::attenuation, -15 }, { ids::fade, 60 }, { ids::protection, 90 }, { ids::sGain, -4 }, { ids::restGain, 0 }, { ids::sensitivity, 60 },
+          { ids::cleanOn, 1 }, { ids::cleanAmount, 40 } },
+    };
+    if (index < 0 || index >= (int) presets.size()) return;
+    for (auto& v : presets[(size_t) index])
+        if (auto* p = apvts.getParameter (v.id))
+            p->setValueNotifyingHost (p->convertTo0to1 (v.value));
+}
+
+void UnityVocalProAudioProcessor::switchAB()
+{
+    abStates[abActive] = apvts.copyState();
+    abActive = 1 - abActive;
+    if (abStates[abActive].isValid())
+        apvts.replaceState (abStates[abActive].createCopy());
 }
 
 //==============================================================================

@@ -56,7 +56,7 @@ public:
     /** Se llama en el hilo de audio. Si cambia el perfil se reinicia sin reservar memoria. */
     void process (juce::AudioBuffer<float>& buffer, const Settings& s, bool recordProfileIn, bool bypassed)
     {
-        if (recordProfileIn != recordProfile) resetState (recordProfileIn);
+        if (recordProfileIn != recordProfile || relearn.exchange (false)) resetState (recordProfileIn);
 
         const int num = buffer.getNumSamples();
         const int nCh = juce::jmin (buffer.getNumChannels(), channels);
@@ -113,7 +113,12 @@ public:
             }
             writePos = (writePos + 1) % dSize;
         }
+        currentGainDb.store (bypassed ? 0.0f : levelDbS + sibDbS + gateDbS);
     }
+
+    /** Boton ANALIZAR en Live: olvida la referencia aprendida y vuelve a aprender. */
+    void requestRelearn() noexcept { relearn.store (true); }
+    float getCurrentGainDb() const noexcept { return currentGainDb.load(); }
 
     float getReferenceDb() const noexcept { return referenceDb.load(); }
     float getNoiseFloorDb() const noexcept { return noiseFloorShared.load(); }
@@ -202,6 +207,7 @@ private:
     bool curIsSib = false;
     std::array<Decision, 128> decisions {};
     size_t decW = 0, decCount = 0;
-    std::atomic<float> referenceDb { -10.5f }, noiseFloorShared { -90.0f };
+    std::atomic<float> referenceDb { -10.5f }, noiseFloorShared { -90.0f }, currentGainDb { 0.0f };
+    std::atomic<bool> relearn { false };
 };
 } // namespace uvp

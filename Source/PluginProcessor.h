@@ -4,6 +4,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "Parameters.h"
+#include "dsp/BxRms.h"
 #include "dsp/LiveProcessor.h"
 #include "dsp/SourceRenderer.h"
 #include "dsp/VocalAnalysis.h"
@@ -61,6 +62,34 @@ public:
         std::atomic<bool> referenceFound { false }, araBound { false };
     } status;
 
+    /** Lo que dibuja el editor de onda (se arma en el hilo de mensajes). */
+    struct DisplayPhrase { double startSec, endSec; float levelDb, gainDb; bool isReference; };
+    struct DisplayData
+    {
+        double durationSec = 0.0;
+        std::vector<float> peakDb;      // pico por columna
+        std::vector<float> gainDb;      // curva de ganancia total por columna
+        std::vector<uint8_t> sibilant;  // columna con S
+        std::vector<uint8_t> voiced;    // columna dentro de una frase
+        std::vector<DisplayPhrase> phrases;
+        float targetDb = -10.5f, referenceDb = -150.0f;
+        bool referenceFound = false;
+    };
+    std::shared_ptr<const DisplayData> getDisplayData() const;
+    std::atomic<int> displayVersion { 0 };
+
+    /** Medidores (dB RMS estilo bx_meter, ganancia aplicada en dB). */
+    std::atomic<float> meterInDb { -150.0f }, meterOutDb { -150.0f }, meterGainDb { 0.0f };
+
+    /** Boton ANALIZAR PISTA: ARA vuelve a analizar, Transfer escucha / analiza, Live vuelve a aprender. */
+    void analyseButtonPressed();
+
+    /** Presets de fabrica y comparacion A/B (hilo de mensajes). */
+    static juce::StringArray getFactoryPresetNames();
+    void loadFactoryPreset (int index);
+    void switchAB();
+    int getActiveAB() const noexcept { return abActive; }
+
     enum StatusState { stateIdle = 0, stateAnalysing, stateReady, stateCapturing, stateLive, stateAraWaiting };
 
 private:
@@ -72,6 +101,15 @@ private:
     void updateAraPlans (const uvp::AnalysisSettings&);
     void updateTransfer (const uvp::AnalysisSettings&);
     void publishPlanStatus (const uvp::GainPlan&);
+    void publishDisplay (const uvp::VocalFeatures&, const uvp::GainPlan&);
+    void updateMeters (const juce::AudioBuffer<float>& in, const juce::AudioBuffer<float>& out, float gainDb);
+
+    mutable juce::SpinLock displayLock;
+    std::shared_ptr<const DisplayData> displayData;
+    uvp::BxRms inMeter, outMeter;
+    juce::AudioBuffer<float> inputCopy;
+    juce::ValueTree abStates[2];
+    int abActive = 0;
 
     // punteros rapidos a los parametros
     std::atomic<float>* pMode = nullptr; std::atomic<float>* pLatency = nullptr; std::atomic<float>* pBypass = nullptr;
@@ -105,6 +143,7 @@ private:
     std::shared_ptr<const uvp::GainPlan> transferPlan;
     std::shared_ptr<const uvp::VocalFeatures> transferPlanFeatures;
     uvp::SourceRenderer transferRenderer;
+    bool transferRendering = false;
 
     // ---- ARA: ultimo plan calculado por fuente
     struct AraPlanKey { int version = -1; uvp::AnalysisSettings settings; };

@@ -30,6 +30,9 @@ public:
     int getFeaturesVersion() const noexcept { return featuresVersion.load(); }
     bool isAnalysing() const noexcept { return analysing.load(); }
 
+    /** Boton ANALIZAR PISTA: vuelve a leer y analizar la toma (hilo de mensajes). */
+    void reanalyse() { if (isSampleAccessEnabled()) startAnalysis(); }
+
 private:
     class AnalysisThread;
 
@@ -71,6 +74,9 @@ public:
     /** Hilo de audio: opciones de limpieza / escuchar S / bypass del procesador. */
     void setRenderOptions (const RenderOptions& o) noexcept { options = o; }
 
+    /** Ganancia aplicada en el ultimo bloque (para el medidor GAIN). */
+    float getLastGainDb() const noexcept { return lastGainDb.load(); }
+
 private:
     struct SourceState
     {
@@ -90,6 +96,7 @@ private:
     juce::SpinLock planLock;
     std::map<juce::ARAAudioSource*, PlanEntry> plans;
     RenderOptions options;
+    std::atomic<float> lastGainDb { 0.0f };
     double sampleRate = 48000.0;
     int maxBlock = 512, numChannels = 2;
     juce::AudioBuffer<float> mixBuffer;

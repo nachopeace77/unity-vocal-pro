@@ -76,7 +76,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     level->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::smoothing, 1 }, "Suavizado",
         NormalisableRange<float> (5.0f, 300.0f, 1.0f, 0.5f), 45.0f, AudioParameterFloatAttributes().withStringFromValueFunction (ms)));
     level->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::maxRange, 1 }, "Rango maximo",
-        NormalisableRange<float> (1.0f, 24.0f, 0.5f), 12.0f, AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return "+/-" + String (v, 1) + " dB"; })));
+        NormalisableRange<float> (1.0f, 24.0f, 0.5f), 12.0f, AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String::fromUTF8 ("\xc2\xb1") + String (v, 1) + " dB"; })));
     level->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::peakCeiling, 1 }, "Techo de picos",
         NormalisableRange<float> (-12.0f, 0.0f, 0.1f), -1.0f, AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dBFS"; })));
 

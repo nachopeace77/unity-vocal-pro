@@ -1,0 +1,78 @@
+// Unity Vocal Pro - Peace Audio Labs
+// Colores y fuentes de la marca (mismos valores que el diseno aprobado).
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "BinaryData.h"
+
+namespace uvp::theme
+{
+inline const juce::Colour bg        { 0xff0b1118 };
+inline const juce::Colour bgTop     { 0xff142030 };
+inline const juce::Colour panelTop  { 0xff141e2a };
+inline const juce::Colour panelBot  { 0xff0d141c };
+inline const juce::Colour well      { 0xff070b10 };
+inline const juce::Colour border    { 0xff1f2c3b };
+inline const juce::Colour borderLo  { 0xff1c2836 };
+inline const juce::Colour track     { 0xff1a2531 };
+inline const juce::Colour blue      { 0xff3ba8ff };
+inline const juce::Colour cyan      { 0xff3bc4ee };
+inline const juce::Colour mint      { 0xff2ef2c9 };
+inline const juce::Colour amber     { 0xfff5b544 };
+inline const juce::Colour text      { 0xffe8eef5 };
+inline const juce::Colour textSoft  { 0xffc9d5e1 };
+inline const juce::Colour muted     { 0xff8fa3b8 };
+inline const juce::Colour dim       { 0xff6f8499 };
+inline const juce::Colour silence   { 0xff3a4757 };
+
+struct Fonts
+{
+    juce::Typeface::Ptr regular, semibold, bold, condensed, mono, script;
+
+    static Fonts& get()
+    {
+        static Fonts f;
+        return f;
+    }
+
+    juce::Font ui (float size, bool strong = false) const   { return juce::Font (juce::FontOptions (strong ? semibold : regular).withHeight (size)); }
+    juce::Font heavy (float size) const                     { return juce::Font (juce::FontOptions (bold).withHeight (size)); }
+    juce::Font label (float size) const                     { return juce::Font (juce::FontOptions (condensed).withHeight (size)); }
+    juce::Font number (float size) const                    { return juce::Font (juce::FontOptions (mono).withHeight (size)); }
+    juce::Font signature (float size) const                 { return juce::Font (juce::FontOptions (script).withHeight (size)); }
+
+private:
+    Fonts()
+    {
+        auto load = [] (const void* d, int n) { return juce::Typeface::createSystemTypefaceFor (d, (size_t) n); };
+        regular   = load (BinaryData::BarlowRegular_ttf, BinaryData::BarlowRegular_ttfSize);
+        semibold  = load (BinaryData::BarlowSemiBold_ttf, BinaryData::BarlowSemiBold_ttfSize);
+        bold      = load (BinaryData::BarlowBold_ttf, BinaryData::BarlowBold_ttfSize);
+        condensed = load (BinaryData::BarlowCondensedSemiBold_ttf, BinaryData::BarlowCondensedSemiBold_ttfSize);
+        mono      = load (BinaryData::JetBrainsMono_ttf, BinaryData::JetBrainsMono_ttfSize);
+        script    = load (BinaryData::GreatVibesRegular_ttf, BinaryData::GreatVibesRegular_ttfSize);
+    }
+};
+
+/** Texto con espaciado entre letras (las etiquetas del diseno van espaciadas). */
+inline void drawSpaced (juce::Graphics& g, const juce::String& s, juce::Rectangle<float> area,
+                        const juce::Font& font, float tracking, juce::Justification just)
+{
+    juce::GlyphArrangement ga;
+    ga.addLineOfText (font, s, 0.0f, 0.0f);
+    for (int i = 0; i < ga.getNumGlyphs(); ++i)
+        ga.getGlyph (i).moveBy (tracking * (float) i, 0.0f);
+    auto b = ga.getBoundingBox (0, -1, true);
+    float x = area.getX();
+    if (just.testFlags (juce::Justification::horizontallyCentred)) x = area.getCentreX() - b.getWidth() * 0.5f;
+    else if (just.testFlags (juce::Justification::right))        x = area.getRight() - b.getWidth();
+    const float y = area.getCentreY() + (font.getAscent() - font.getDescent()) * 0.5f;
+    ga.moveRangeOfGlyphs (0, -1, x - b.getX(), y);
+    ga.draw (g);
+}
+
+inline juce::ColourGradient brandGradient (float x0, float y0, float x1, float y1)
+{
+    return juce::ColourGradient (blue, x0, y0, mint, x1, y1, false);
+}
+} // namespace uvp::theme

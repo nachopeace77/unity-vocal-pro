@@ -5,8 +5,10 @@
 Nivelador de voces por **ganancia pura**: sin compresión y sin limitación. Deja toda la voz pareja
 para que entre igual a cualquier compresor que pongas después.
 
-> Estado: **fase 1 (motor de audio)**. La interfaz actual es provisional (todos los controles en lista).
-> La interfaz premium con perillas 3D y onda completa es la fase 2.
+> Estado: motor de audio + interfaz premium 3D listos. Falta la prueba en DAW real (Fender Studio Pro, Windows).
+> Mac se compila a mano cuando Windows este probado al 100% (Actions -> Build -> Run workflow -> "mac").
+
+![Unity Vocal Pro](docs/interfaz.png)
 
 ## Qué hace
 
@@ -48,7 +50,8 @@ Pruebas del motor: `cmake -S . -B build -DUVP_BUILD_TESTS=ON` y ejecutar `UvpTes
 Source/
   Parameters.h            todos los parámetros (los mismos del diseño)
   PluginProcessor.*       modos ARA / Transfer / Live, latencia, estado
-  PluginEditor.*          interfaz provisional
+  PluginEditor.*          interfaz premium (1280x840, escalable)
+  gui/                    estilo 3D, perillas, faders, medidores, editor de onda
   dsp/BxRms.h             medidor RMS estilo bx_meter (0.45 s, sin +3 dB)
   dsp/VocalAnalysis.*     análisis de la pista: frases, referencia, silencios, S, huella de ruido
   dsp/NoiseReducer.h      limpieza de sala (resta espectral)
@@ -56,10 +59,12 @@ Source/
   dsp/LiveProcessor.h     modo Live en tiempo real
   ara/                    integración ARA
 Tests/DspTests.cpp        pruebas automáticas del motor
+Tools/Snapshot.cpp        captura de la interfaz con una voz de prueba
+Resources/                logo y fuentes (licencia OFL)
 ```
 
 ## Licencias
 
 Construido con [JUCE](https://juce.com) (AGPLv3 o licencia comercial). Mientras el repositorio sea
 público y abierto, la AGPLv3 lo cubre. **Para vender el plugin con código cerrado hace falta una
-licencia comercial de JUCE.** ARA SDK © Celemony (Apache 2.0).
+licencia comercial de JUCE.** ARA SDK © Celemony (Apache 2.0). Fuentes Barlow, JetBrains Mono y Great Vibes bajo SIL Open Font License (ver `Resources/fonts`).
