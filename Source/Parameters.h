@@ -29,6 +29,7 @@ namespace ids
     inline constexpr const char* healthyMax  = "healthyMax";
 
     // Silencios y ruido
+    inline constexpr const char* gateOn       = "gateOn";        // LED del modulo: silencios y limpieza encendidos
     inline constexpr const char* attenuation  = "attenuation";
     inline constexpr const char* fade         = "fade";
     inline constexpr const char* protection   = "protection";
@@ -37,6 +38,7 @@ namespace ids
     inline constexpr const char* cleanAmount  = "cleanAmount";
 
     // Sibilancias (estilo splitS, solo volumen)
+    inline constexpr const char* sibOn       = "sibOn";        // LED del modulo: S encendidas
     inline constexpr const char* restGain    = "restGain";
     inline constexpr const char* sGain       = "sGain";
     inline constexpr const char* brightness  = "brightness";   // -100 oscuro .. +100 brillante (0 = calibrado)
@@ -93,6 +95,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         NormalisableRange<float> (-30.0f, -3.0f, 0.1f), -9.0f, attr (db1)));
 
     auto gate = std::make_unique<AudioProcessorParameterGroup> ("gate", "Silencios y ruido", "|");
+    gate->addChild (std::make_unique<AudioParameterBool> (ParameterID { ids::gateOn, 1 }, "Silencios y ruido", true));
     gate->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::attenuation, 1 }, "Atenuacion",
         NormalisableRange<float> (-40.0f, 0.0f, 0.5f), -10.0f, attr (db1)));
     gate->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::fade, 1 }, "Fundido",
@@ -105,6 +108,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         NormalisableRange<float> (0.0f, 100.0f, 1.0f), 35.0f, attr (pct)));
 
     auto sib = std::make_unique<AudioProcessorParameterGroup> ("sib", "Sibilancias", "|");
+    sib->addChild (std::make_unique<AudioParameterBool> (ParameterID { ids::sibOn, 1 }, "Sibilancias", true));
     sib->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::restGain, 1 }, "Resto",
         NormalisableRange<float> (-60.0f, 12.0f, 0.1f, 1.8f), 0.0f, attr (sdb)));
     sib->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::sGain, 1 }, "S",

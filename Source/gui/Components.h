@@ -13,7 +13,7 @@ using APVTS = juce::AudioProcessorValueTreeState;
 //==============================================================================
 /** Fondo de modulo tipo rack con LED de color, titulo y subtitulo. */
 inline void drawModule (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour dot,
-                        const juce::String& title, const juce::String& subtitle)
+                        const juce::String& title, const juce::String& subtitle, bool on = true)
 {
     using namespace theme;
     juce::Path p; p.addRoundedRectangle (r, 14.0f);
@@ -29,10 +29,20 @@ inline void drawModule (juce::Graphics& g, juce::Rectangle<float> r, juce::Colou
     {
         const auto& f = Fonts::get();
         auto hdr = juce::Rectangle<float> (r.getX() + 18, r.getY() + 14, r.getWidth() - 36, 18);
-        for (int i = 3; i >= 1; --i) { g.setColour (dot.withAlpha (0.12f * (float) (4 - i))); g.fillEllipse (juce::Rectangle<float> (8, 8).withCentre ({ hdr.getX() + 4, hdr.getCentreY() }).expanded ((float) i * 1.5f)); }
-        g.setColour (dot);
-        g.fillEllipse (juce::Rectangle<float> (8, 8).withCentre ({ hdr.getX() + 4, hdr.getCentreY() }));
-        g.setColour (textSoft);
+        const auto led = juce::Rectangle<float> (8, 8).withCentre ({ hdr.getX() + 4, hdr.getCentreY() });
+        if (on)
+        {
+            for (int i = 3; i >= 1; --i) { g.setColour (dot.withAlpha (0.12f * (float) (4 - i))); g.fillEllipse (led.expanded ((float) i * 1.5f)); }
+            g.setColour (dot);
+            g.fillEllipse (led);
+        }
+        else
+        {
+            // LED apagado: vidrio oscuro con el borde del color del modulo
+            g.setColour (juce::Colour (0xff0a0f14)); g.fillEllipse (led);
+            g.setColour (dot.withAlpha (0.45f)); g.drawEllipse (led, 1.2f);
+        }
+        g.setColour (on ? textSoft : dim);
         drawSpaced (g, title, hdr.withTrimmedLeft (18), f.label (14.0f), 3.0f, juce::Justification::centredLeft);
         if (subtitle.isNotEmpty())
         {
@@ -217,6 +227,39 @@ private:
 
 //==============================================================================
 /** Barra Bright / Dark (como splitS). En el centro = calibrado automatico para esta voz. */
+/** Interruptor del LED de un modulo (encima del LED y del titulo). Lo dibuja drawModule. */
+class LedToggle final : public juce::Button
+{
+public:
+    LedToggle() : juce::Button ({})
+    {
+        setClickingTogglesState (true);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        if (over) { g.setColour (juce::Colours::white.withAlpha (0.04f)); g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f); }
+    }
+};
+
+/** Escala de la barra Bright/Dark como splitS: AUTO (calibrado) queda al 36 % desde abajo,
+    asi sobra lugar arriba para ver cuanto pasan las S. Abajo: -100..0, arriba: 0..+100. */
+class BrightBarSlider final : public juce::Slider
+{
+public:
+    static constexpr double kAutoPos = 0.36;
+    double proportionOfLengthToValue (double p) override
+    {
+        p = juce::jlimit (0.0, 1.0, p);
+        return p < kAutoPos ? -100.0 + 100.0 * p / kAutoPos : 100.0 * (p - kAutoPos) / (1.0 - kAutoPos);
+    }
+    double valueToProportionOfLength (double v) override
+    {
+        v = juce::jlimit (-100.0, 100.0, v);
+        return v < 0.0 ? kAutoPos * (v + 100.0) / 100.0 : kAutoPos + (1.0 - kAutoPos) * v / 100.0;
+    }
+};
+
 class BrightnessSlider final : public juce::Component, private juce::Timer
 {
 public:
@@ -228,7 +271,7 @@ public:
         slider.getProperties().set ("led", theme::amber.toString());
         slider.setDoubleClickReturnValue (true, 0.0);
         slider.onValueChange = [this] { repaint(); };
-        slider.setTooltip ("Bright/Dark: en el centro (AUTO) se calibra solo con tu voz. Arriba detecta solo las S mas brillantes; abajo detecta mas. Doble clic = AUTO");
+        slider.setTooltip ("Bright/Dark: en AUTO (la marca) se calibra solo con tu voz. Arriba detecta solo las S mas brillantes; abajo detecta mas. Doble clic = AUTO");
         addAndMakeVisible (slider);
         attachment = std::make_unique<APVTS::SliderAttachment> (state, ids::brightness, slider);
         startTimerHz (30);
@@ -236,7 +279,7 @@ public:
 
     void resized() override
     {
-        slider.setBounds (getLocalBounds().withTrimmedTop (18).withTrimmedBottom (34));
+        slider.setBounds (getLocalBounds().withTrimmedTop (16).withTrimmedBottom (30));
         slider.getProperties().set ("meterPos", -1.0);
     }
 
@@ -247,7 +290,7 @@ public:
         auto r = getLocalBounds().toFloat();
         g.setColour (muted);
         drawSpaced (g, "BRIGHT", r.removeFromTop (16), f.label (10.5f), 1.5f, juce::Justification::centred);
-        auto bottom = r.removeFromBottom (34);
+        auto bottom = r.removeFromBottom (30);
         drawSpaced (g, "DARK", bottom.removeFromTop (16), f.label (10.5f), 1.5f, juce::Justification::centred);
         const float v = (float) slider.getValue();
         g.setColour (std::abs (v) < 0.5f ? mint : amber);
@@ -257,15 +300,15 @@ public:
 
     void paintOverChildren (juce::Graphics& g) override
     {
-        // marca del punto calibrado (centro)
+        // marca del punto calibrado (AUTO, al 36 % desde abajo como splitS)
         const auto sb = slider.getBounds().toFloat();
-        const float y = sb.getY() + 4 + (sb.getHeight() - 8) * 0.5f;
-        g.setColour (theme::mint);
-        g.fillRoundedRectangle (sb.getCentreX() + 11, y - 1.5f, 9, 3, 1.5f);
-        g.fillRoundedRectangle (sb.getCentreX() - 20, y - 1.5f, 9, 3, 1.5f);
+        const float y = sb.getY() + 4 + (sb.getHeight() - 8) * (float) (1.0 - BrightBarSlider::kAutoPos);
+        g.setColour (theme::mint.withAlpha (0.8f));
+        g.fillRoundedRectangle (sb.getCentreX() + 12, y - 1.0f, 7, 2, 1.0f);
+        g.fillRoundedRectangle (sb.getCentreX() - 19, y - 1.0f, 7, 2, 1.0f);
     }
 
-    juce::Slider slider;
+    BrightBarSlider slider;
 
 private:
     void timerCallback() override

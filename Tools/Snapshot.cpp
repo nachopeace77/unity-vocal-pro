@@ -81,6 +81,10 @@ int main (int argc, char** argv)
                 }
                 if (juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_ADV", "0") == "1") proc->apvts.state.setProperty ("showAdvancedS", true, nullptr);
                 if (auto hv = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_HF", ""); hv.isNotEmpty()) { proc->status.nowBrightness = hv.getFloatValue(); proc->status.liveAutoBrightness = 0.134f; }
+                // UVP_SNAP_SET="sibOn=0,gateOn=0": fija parametros para la foto
+                for (auto kv : juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_SET", ""), ",", ""))
+                    if (auto* prm = proc->apvts.getParameter (kv.upToFirstOccurrenceOf ("=", false, false).trim()))
+                        prm->setValueNotifyingHost (prm->convertTo0to1 (kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
                 gEd.reset (proc->createEditor());
                 const int sw = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_W", "1280").getIntValue();
                 const int sh = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_H", "840").getIntValue();

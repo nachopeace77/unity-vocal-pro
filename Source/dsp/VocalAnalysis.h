@@ -65,6 +65,10 @@ struct AnalysisSettings
     float tone = 0.45f;               // 0 tonal .. 1 ruido
     float crossfadeMs = 5.0f;
 
+    // Interno (lo pone computePlan): nivel que marcara el medidor a la salida (dB RMS sin +3).
+    // El techo que sigue al nivel se mide desde aqui. No es una perilla.
+    float meterTargetDb = -1000.0f;
+
     bool operator== (const AnalysisSettings& o) const noexcept;
     bool operator!= (const AnalysisSettings& o) const noexcept { return ! (*this == o); }
 };
@@ -84,6 +88,10 @@ constexpr float kLiveAutoBrightness = 0.13f;
 /** Escala de la barra Bright/Dark: de punta a punta son +/- 2.4 decadas de brillo alrededor del
     punto calibrado (asi, como en splitS, la voz normal se ve abajo en azul y las S suben en naranja). */
 constexpr float kBrightnessDecades = 2.4f;
+/** Techo de picos que sigue al nivel de salida: dB de pico sobre el RMS tipico de la voz procesada.
+    12.5 dB es justo lo que deja el techo de -1 dBFS con el objetivo por defecto (-10.5 en bx_meter),
+    asi la voz sale igual de pareja con cualquier objetivo o con AUTO GAIN. */
+constexpr float kPeakCrestDb = 12.5f;
 
 struct GainPlan
 {

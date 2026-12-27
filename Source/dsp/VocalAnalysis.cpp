@@ -416,11 +416,17 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     for (size_t i = 0; i < n; ++i) sibDb[i] = sib[i] ? s.sGainDb : s.restGainDb;
     boxSmooth (sibDb, std::max (1, msToFrames (s.crossfadeMs)) + 1);
 
-    // ---- 6) techo de picos: solo baja la ganancia donde el pico pasaria del techo
+    // ---- 6) techo de picos: solo baja la ganancia donde el pico pasaria del techo.
+    //         Dos techos: el absoluto (perilla, dBFS) y otro que sigue al nivel de salida
+    //         (kPeakCrestDb sobre la voz tipica). Asi la voz queda igual de pareja con cualquier
+    //         objetivo o con AUTO GAIN: antes solo con objetivos altos los picos llegaban al techo.
     {
+        const float meterRef = s.meterTargetDb > -999.0f ? s.meterTargetDb : ref + staticDb + outDb;
+        const float relCeiling = meterRef + kPeakCrestDb;
+        const float ceiling = std::min (s.peakCeilingDb, relCeiling);
         std::vector<float> red (n, 0.0f);
         for (size_t i = 0; i < n; ++i)
-            red[i] = std::min (0.0f, s.peakCeilingDb - (f.frames[i].peakDb + levelDb[i] + sibDb[i]));
+            red[i] = std::min (0.0f, ceiling - (f.frames[i].peakDb + levelDb[i] + sibDb[i]));
         std::vector<float> wide (red);
         const int r = 3;
         for (size_t i = 0; i < n; ++i)
@@ -521,17 +527,20 @@ GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
 {
     // 1a pasada con el objetivo tal cual; luego se corrige para que el medidor (bx_meter /
     // Peace Monitor) marque exactamente el objetivo sobre la voz procesada.
-    auto plan = computePlanOnce (f, s);
-    if (! plan.referenceFound) return plan;
-
     const float inMeter = typicalMeterReading (f, nullptr);
     const float wanted = s.autoGain ? inMeter + s.outputDb : s.targetDb;
+    AnalysisSettings s1 = s;
+    s1.meterTargetDb = wanted;   // el techo que sigue al nivel se mide desde lo que marcara el medidor
+
+    auto plan = computePlanOnce (f, s1);
+    if (! plan.referenceFound) return plan;
+
     float outMeter = typicalMeterReading (f, &plan.gain);
     float corr = 0.0f;
     for (int pass = 0; pass < 3 && std::abs (wanted - outMeter) > 0.05f; ++pass)
     {
         corr += wanted - outMeter;
-        AnalysisSettings s2 = s;
+        AnalysisSettings s2 = s1;
         if (s.autoGain) s2.outputDb = s.outputDb + corr;
         else            s2.targetDb = s.targetDb + corr;
         plan = computePlanOnce (f, s2);

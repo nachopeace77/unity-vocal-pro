@@ -128,6 +128,7 @@ private:
     std::atomic<float>* pCeiling = nullptr; std::atomic<float>* pAtten = nullptr; std::atomic<float>* pFade = nullptr; std::atomic<float>* pProtect = nullptr;
     std::atomic<float>* pSilenceMode = nullptr; std::atomic<float>* pCleanOn = nullptr; std::atomic<float>* pClean = nullptr;
     std::atomic<float>* pRest = nullptr; std::atomic<float>* pS = nullptr; std::atomic<float>* pListen = nullptr;
+    std::atomic<float>* pGateOn = nullptr; std::atomic<float>* pSibOn = nullptr;
 
     double currentSampleRate = 48000.0;
     int currentBlockSize = 512;

@@ -257,6 +257,15 @@ public:
         analyse.onClick = [this] { proc.analyseButtonPressed(); };
         addAndMakeVisible (analyse);
 
+        // ---- LED de los modulos: encienden y apagan Silencios y ruido / Sibilancias
+        for (auto* b : { &gateLed, &sibLed })
+        {
+            b->onStateChange = [this] { repaint(); };
+            addAndMakeVisible (b);
+        }
+        gateLedAttachment = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, ids::gateOn, gateLed);
+        sibLedAttachment  = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, ids::sibOn, sibLed);
+
         applyLanguage();
     }
 
@@ -273,6 +282,8 @@ public:
         crossfade.setLabel ("CROSSFADE");
         mainKnob.applyLanguage();
         rest.setLabel (T ("RESTO", "REST"), T ("Solo: escucha solo el resto (sin las S)", "Solo: listen to the rest only (no S)"));
+        gateLed.setTooltip (T ("Enciende o apaga Silencios y ruido (atenuaci\xc3\xb3n de silencios y limpieza de sala)", "Turns Silence & Noise on or off (silence attenuation and room cleanup)"));
+        sibLed.setTooltip (T ("Enciende o apaga las Sibilancias (Resto y S vuelven a 0 dB)", "Turns Sibilance on or off (Rest and S go back to 0 dB)"));
         sFader.setLabel ("S", T ("Solo: escucha solo las S que se detectaron", "Solo: listen to the detected S only"));
         latency.setLabels ({ T ("MEZCLA", "MIX"), T ("GRABACI\xc3\x93N", "RECORD") });
         silenceMode.setLabels ({ T ("SUAVE", "SOFT"), T ("CORTE + AMBIENTE", "CUT + ROOM"), T ("CORTE TOTAL", "FULL CUT") });
@@ -389,21 +400,22 @@ public:
 
         // ---- modulos
         drawModule (g, levelPanel, mint, T ("NIVEL", "LEVEL"), T ("solo ganancia", "gain only"));
-        drawModule (g, gatePanel, blue, T ("SILENCIOS Y RUIDO", "SILENCE & NOISE"), {});
+        drawModule (g, gatePanel, blue, T ("SILENCIOS Y RUIDO", "SILENCE & NOISE"), {}, gateLed.getToggleState());
         g.setColour (dim); g.setFont (f.ui (12.0f));
         g.drawText (T ("huella de ruido: auto", "noise print: auto"), juce::Rectangle<float> (gatePanel.getX(), gatePanel.getY() + 14, gatePanel.getWidth() - 18, 18), juce::Justification::centredRight);
-        drawModule (g, sibPanel, amber, "S " + dot + " " + T ("SIBILANCIAS", "SIBILANCE"), "auto");
-        g.setColour (textSoft);
+        drawModule (g, sibPanel, amber, "S " + dot + " " + T ("SIBILANCIAS", "SIBILANCE"), sibLed.getToggleState() ? "auto" : T ("apagado", "off"), sibLed.getToggleState());
+        const float gA = gateLed.getToggleState() ? 1.0f : 0.35f;   // modulo apagado: textos en gris
+        g.setColour (textSoft.withMultipliedAlpha (gA));
         drawSpaced (g, T ("SILENCIOS", "SILENCES"), { gatePanel.getX() + 18 + (gatePanel.getWidth() - 373) * 0.5f, silenceLabelY, 200, 16 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
 
         // caja de limpieza
         g.setColour (juce::Colour (0xff0a1016)); g.fillRoundedRectangle (cleanBox, 10.0f);
         g.setColour (borderLo); g.drawRoundedRectangle (cleanBox, 10.0f, 1.0f);
-        g.setColour (textSoft);
+        g.setColour (textSoft.withMultipliedAlpha (gA));
         drawSpaced (g, T ("LIMPIEZA DE SALA", "ROOM CLEANUP"), { cleanBox.getX() + 12, cleanBox.getY() + 8, 160, 18 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
-        g.setColour (dim); g.setFont (f.ui (11.0f));
+        g.setColour (dim.withMultipliedAlpha (gA)); g.setFont (f.ui (11.0f));
         g.drawText (T ("tipo NS", "NS style"), juce::Rectangle<float> (cleanBox.getX() + 152, cleanBox.getY() + 8, 60, 18), juce::Justification::centredLeft);
-        g.setColour (mint); g.setFont (f.number (12.0f));
+        g.setColour (mint.withMultipliedAlpha (gA)); g.setFont (f.number (12.0f));
         g.drawText (juce::String (juce::roundToInt (cleanFader.getValue())) + "%", juce::Rectangle<float> (cleanBox.getRight() - 104, cleanBox.getY() + 8, 52, 18), juce::Justification::centredRight);
 
         // ---- pie
@@ -487,11 +499,13 @@ public:
         silenceMode.setBounds (G.x + 18, y0 + 264, 337, 36);
 
         gear.setBounds ((int) sibPanel.getRight() - 46, y0 + 10, 30, 28);
+        gateLed.setBounds ((int) gatePanel.getX() + 10, y0 + 8, 236, 30);
+        sibLed.setBounds ((int) sibPanel.getX() + 10, y0 + 8, 226, 30);
         const bool adv = gear.getToggleState();
         tone.setVisible (adv); crossfade.setVisible (adv);
         if (adv)
         {
-            brightness.setBounds (S.x + 8, y0 + 44, 66, 270);
+            brightness.setBounds (S.x + 8, y0 + 40, 66, 280);
             rest.setBounds (S.x + 84, y0 + 44, 64, 270);
             sFader.setBounds (S.x + 156, y0 + 44, 64, 270);
             tone.setBounds (S.x + 232, y0 + 60, 124, 96);
@@ -502,7 +516,7 @@ public:
             // sin avanzados: brillo, Resto y S centrados en el modulo
             const int groupW = 66 + 24 + 64 + 24 + 64;
             const int gx = (int) (sibPanel.getCentreX() - groupW * 0.5f);
-            brightness.setBounds (gx, y0 + 44, 66, 270);
+            brightness.setBounds (gx, y0 + 40, 66, 280);
             rest.setBounds (gx + 90, y0 + 44, 64, 270);
             sFader.setBounds (gx + 178, y0 + 44, 64, 270);
         }
@@ -544,9 +558,21 @@ public:
         const bool liveVisible = ! bound && m != Mode::transfer;
         latency.setVisible (liveVisible);
 
-        // Atenuacion solo trabaja en SUAVE: en los cortes se ve apagada
+        // LED de los modulos: apagado = controles en gris
+        const bool gateOn = gateLed.getToggleState(), sibOn = sibLed.getToggleState();
+        if (gateOn != lastGateOn || sibOn != lastSibOn)
         {
-            const bool soft = juce::roundToInt (proc.apvts.getRawParameterValue (ids::silenceMode)->load()) == 0;
+            lastGateOn = gateOn; lastSibOn = sibOn;
+            for (auto* c : std::initializer_list<juce::Component*> { &fade, &protect, &cleanSwitch, &cleanFader, &silenceMode })
+                { c->setEnabled (gateOn); c->setAlpha (gateOn ? 1.0f : 0.35f); }
+            for (auto* c : std::initializer_list<juce::Component*> { &brightness, &rest, &sFader, &tone, &crossfade })
+                { c->setEnabled (sibOn); c->setAlpha (sibOn ? 1.0f : 0.35f); }
+            repaint();
+        }
+
+        // Atenuacion solo trabaja en SUAVE: en los cortes se ve apagada (y con el modulo apagado)
+        {
+            const bool soft = gateOn && juce::roundToInt (proc.apvts.getRawParameterValue (ids::silenceMode)->load()) == 0;
             if (soft != atten.isEnabled()) { atten.setEnabled (soft); atten.setAlpha (soft ? 1.0f : 0.35f); }
         }
 
@@ -592,6 +618,9 @@ private:
     SoloFader rest, sFader;
     SegmentedChoice silenceMode;
     SwitchControl cleanSwitch;
+    LedToggle gateLed, sibLed;
+    std::unique_ptr<APVTS::ButtonAttachment> gateLedAttachment, sibLedAttachment;
+    bool lastGateOn = true, lastSibOn = true;
     float silenceLabelY = 0.0f;
     juce::String lastAnalyseText;
     juce::Slider cleanFader;
