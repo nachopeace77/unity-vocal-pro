@@ -46,11 +46,13 @@ CloseApplications=yes
 RestartApplications=no
 ; Arte del instalador (packaging/artwork), si existe
 #if FileExists(Art + "win_wizard_164.bmp")
-WizardImageFile={#Art}win_wizard_164.bmp,{#Art}win_wizard_246.bmp,{#Art}win_wizard_328.bmp
-WizardImageStretch=no
+; un tamano por escala de pantalla (100/125/150/175/200 %); la imagen llena todo el panel
+WizardImageFile={#Art}win_wizard_164.bmp,{#Art}win_wizard_205.bmp,{#Art}win_wizard_246.bmp,{#Art}win_wizard_287.bmp,{#Art}win_wizard_328.bmp
+WizardImageStretch=yes
+WizardImageBackColor=#0b0e13
 #endif
 #if FileExists(Art + "win_small_55.bmp")
-WizardSmallImageFile={#Art}win_small_55.bmp,{#Art}win_small_83.bmp,{#Art}win_small_110.bmp
+WizardSmallImageFile={#Art}win_small_55.bmp,{#Art}win_small_69.bmp,{#Art}win_small_83.bmp,{#Art}win_small_96.bmp,{#Art}win_small_110.bmp
 #endif
 #if FileExists(Art + "UnityVocalPro.ico")
 SetupIconFile={#Art}UnityVocalPro.ico

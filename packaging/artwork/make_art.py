@@ -115,7 +115,7 @@ def shot(im, cx, y, w):
 
 # ------------------------------------------------------------------ asistente de Windows (base 164 x 314)
 def wizard(scale):
-    W, H = int(164 * scale), {1: 314, 1.5: 459, 2: 628}[scale]
+    W, H = int(round(164 * scale)), int(round(314 * scale))
     S = 3
     im = vgrad(W * S, H * S)
     u = scale * S
@@ -175,9 +175,9 @@ def mac_background():
     im.paste(card, (cx0, cy0), mask)
     return im
 
-for sc, n in ((1, 164), (1.5, 246), (2, 328)):
+for sc, n in ((1, 164), (1.25, 205), (1.5, 246), (1.75, 287), (2, 328)):
     wizard(sc).save(OUT + f"win_wizard_{n}.bmp")
-for n in (55, 83, 110):
+for n in (55, 69, 83, 96, 110):
     small(n).save(OUT + f"win_small_{n}.bmp")
 icon(256).save(OUT + "UnityVocalPro.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 mac_background().save(OUT + "mac_background.png")
