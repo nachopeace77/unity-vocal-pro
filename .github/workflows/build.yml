@@ -5,6 +5,11 @@ on:
     branches: [ main ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: "Compilar tambien para Mac (solo cuando Windows este probado al 100%)"
+        type: boolean
+        default: false
 
 jobs:
   tests:
@@ -43,6 +48,8 @@ jobs:
 
   macos:
     name: macOS (VST3 + AU, Universal)
+    # Mac solo se compila a mano: Actions -> Build -> Run workflow -> marcar "mac"
+    if: github.event_name == 'workflow_dispatch' && inputs.mac
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
