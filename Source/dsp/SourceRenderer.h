@@ -17,6 +17,7 @@ struct RenderOptions
     bool cleanOn = false;
     float cleanAmount = 0.35f;  // 0..1
     bool listenS = false;
+    bool listenRest = false;
     bool bypass = false;
 };
 
@@ -97,7 +98,8 @@ public:
                 {
                     const auto pos = sourceStart + i;
                     g = plan->gainAt (pos);
-                    if (opt.listenS) g = plan->isSibilantAt (pos) ? 1.0f : 0.0f;
+                    if (opt.listenS)         g = plan->isSibilantAt (pos) ? 1.0f : 0.0f;   // lo que se esta quitando
+                    else if (opt.listenRest) g = plan->isSibilantAt (pos) ? 0.0f : g;
                 }
                 const float y = src[i] * g;
                 dst[i] = addToOutput ? dst[i] + y : y;

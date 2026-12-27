@@ -24,6 +24,7 @@ public:
         bool cleanOn = false;
         float cleanAmount = 0.35f;
         bool listenS = false;
+        bool listenRest = false;
     };
 
     static int lookaheadSamples (bool recordProfile, double fs) { return (int) std::lround (fs * (recordProfile ? 0.003 : 0.300)); }
@@ -67,14 +68,15 @@ public:
 
         const float aLevel = alphaFor (std::max (1.0f, s.a.smoothingMs));
         const float aGate  = alphaFor (std::max (1.0f, s.a.fadeMs / 3.0f));
-        const float aSib   = alphaFor (4.0f);
-        const float aRms   = 1.0f - std::exp (-hopMs / (1000.0f * 0.45f * (1.6f - s.a.speed)));
-        const int holdFrames = (int) std::lround ((s.a.syllable ? 60.0f : 250.0f) / hopMs);
+        const float aSib   = alphaFor (std::max (1.0f, s.a.crossfadeMs));
+        const float aShort = 1.0f - std::exp (-hopMs / std::max (20.0f, 0.5f * s.a.windowMs));   // ventana del emparejado
+        const float aFast  = 1.0f - std::exp (-hopMs / 15.0f);                                     // golpes
+        const float aRef   = 1.0f - std::exp (-hopMs / 4000.0f);                                   // nivel tipico de la voz
+        const int holdFrames = (int) std::lround (150.0f / hopMs);
         const int protectFrames = (int) std::lround (s.a.protectionMs / hopMs);
         float silenceDb = s.a.attenuationDb;
         if (s.a.hardCut) silenceDb = s.a.keepAmbience ? -30.0f : -100.0f;
-        const float hfThr  = 0.60f - 0.35f * s.a.sensitivity;
-        const float zcrThr = 0.28f - 0.12f * s.a.sensitivity;
+        const float hfThr = brightnessThresholdFor (0.35f, s.a.brightness);
         const size_t decisionDelay = (size_t) std::max (0, (int) ((look - (int) (0.05 * fs)) / hop));
 
         for (auto& r : nr) r.setAmount ((s.cleanOn && ! bypassed) ? s.cleanAmount : 0.0f);
@@ -93,14 +95,15 @@ public:
             prevSample = m;
 
             if (++hopPos >= hop)
-                endOfHop (s, hopMs, aRms, holdFrames, protectFrames, silenceDb, hfThr, zcrThr, decisionDelay);
+                endOfHop (s, hopMs, aShort, aFast, aRef, holdFrames, protectFrames, silenceDb, hfThr, decisionDelay);
 
             // ---- salida: muestra retrasada x ganancia suavizada -> limpieza
             levelDbS += aLevel * (curLevel - levelDbS);
             gateDbS  += aGate  * (curGate  - gateDbS);
             sibDbS   += aSib   * (curSib   - sibDbS);
             float g = dbToGain (levelDbS + sibDbS + gateDbS);
-            if (s.listenS) g = curIsSib ? 1.0f : 0.0f;
+            if (s.listenS)         g = curIsSib ? 1.0f : 0.0f;
+            else if (s.listenRest) g = curIsSib ? 0.0f : g;
             if (bypassed) g = 1.0f;
 
             for (int c = 0; c < nCh; ++c)
@@ -135,28 +138,28 @@ private:
         for (auto& set : reducers) for (auto& r : set) r.reset();
         hp.reset();
         writePos = 0; hopPos = 0; hopE = hopEh = 0.0; hopPeak = 0.0f; hopZc = 0; prevSample = 0.0;
-        floorDb = -60.0f; levelE = 0.0; levelInit = false; voiceHold = 0; protectHold = 0;
-        refDb = -10.5f; desired = 0.0f;
+        floorDb = -60.0f; shortE = fastE = refE = 0.0; levelInit = false; voiceHold = 0; protectHold = 0;
+        desired = 0.0f; staticHold = 0.0f;
         curLevel = curGate = curSib = 0.0f; curIsSib = false;
         levelDbS = gateDbS = sibDbS = 0.0f;
         decW = 0; decCount = 0;
     }
 
-    void endOfHop (const Settings& s, float hopMs, float aRms, int holdFrames, int protectFrames,
-                   float silenceDb, float hfThr, float zcrThr, size_t decisionDelay)
+    void endOfHop (const Settings& s, float hopMs, float aShort, float aFast, float aRef, int holdFrames, int protectFrames,
+                   float silenceDb, float hfThr, size_t decisionDelay)
     {
+        juce::ignoreUnused (hopMs);
         const float rmsDb = powerToDb (hopE / hop);
         const float hf = hopE > 1.0e-12 ? (float) std::min (1.0, hopEh / hopE) : 0.0f;
-        const float zcr = (float) hopZc / (float) hop;
         const float peakDb = gainToDb (hopPeak);
         hopPos = 0; hopE = hopEh = 0.0; hopPeak = 0.0f; hopZc = 0;
 
         // piso de ruido: sigue el minimo, sube despacio (0.3 dB/s)
-        if (rmsDb > -120.0f) floorDb = std::min (rmsDb, floorDb + 0.3f * hopMs / 1000.0f);
+        if (rmsDb > -120.0f) floorDb = std::min (rmsDb, floorDb + 0.3f * 0.005f);
         noiseFloorShared.store (floorDb);
 
-        const bool sib = rmsDb > floorDb + 6.0f && rmsDb > -70.0f && hf > hfThr && zcr > zcrThr;
-        const bool voiceNow = (rmsDb > floorDb + 8.0f && rmsDb > -65.0f) || sib;
+        const bool sib = rmsDb > floorDb + 6.0f && rmsDb > -86.0f && hf > hfThr;
+        const bool voiceNow = (rmsDb > std::max (floorDb + 10.0f, -65.0f)) || sib;
         if (voiceNow) voiceHold = holdFrames;
         const bool voice = voiceNow || voiceHold-- > 0;
         if (voice) protectHold = protectFrames;
@@ -165,20 +168,23 @@ private:
         if (voiceNow && ! sib)
         {
             const double e = std::pow (10.0, rmsDb / 10.0);
-            levelE = levelInit ? levelE + aRms * (e - levelE) : e;
-            levelInit = true;
-            const float levelDb = powerToDb (levelE);
+            if (! levelInit) { shortE = fastE = refE = e; levelInit = true; }
+            shortE += aShort * (e - shortE);
+            fastE  += aFast  * (e - fastE);
+            refE   += aRef   * (e - refE);
+            const float L = powerToDb (shortE), Lf = powerToDb (fastE), ref = powerToDb (refE);
+            referenceDb.store (ref);
 
-            if (levelDb >= s.a.healthyMinDb && levelDb <= s.a.healthyMaxDb)
-                refDb += 0.02f * (levelDb - refDb);   // aprende la referencia sana
-            refDb = juce::jlimit (s.a.healthyMinDb, s.a.healthyMaxDb, refDb);
-            referenceDb.store (refDb);
-
-            const float target = s.a.autoTarget ? refDb : s.a.manualTargetDb;
-            float g = juce::jlimit (-s.a.maxRangeDb, s.a.maxRangeDb, target - levelDb);
-            if (g > 0.0f && peakDb + g > s.a.peakCeilingDb) g = std::max (0.0f, s.a.peakCeilingDb - peakDb);
+            const float staticDb = s.a.autoGain ? 0.0f : juce::jlimit (-40.0f, 40.0f, s.a.targetDb - ref);
+            float d = juce::jlimit (-s.a.maxRangeDb, s.a.maxRangeDb, s.a.amount * (ref - L));
+            d -= s.a.peaks * std::max (0.0f, (Lf + d) - (ref + 4.0f));
+            float g = staticDb + juce::jlimit (-s.a.maxRangeDb, s.a.maxRangeDb, d) + (s.a.autoGain ? s.a.outputDb : 0.0f);
+            if (peakDb + g > s.a.peakCeilingDb) g = s.a.peakCeilingDb - peakDb;   // techo: solo baja la ganancia
             desired = g;
+            staticHold = staticDb + (s.a.autoGain ? s.a.outputDb : 0.0f);
         }
+        else if (! voice)
+            desired = staticHold;   // silencio: solo la ganancia de base
 
         // cola fija (sin reservar memoria en el hilo de audio)
         decisions[decW] = { desired, open ? 0.0f : silenceDb, sib ? s.a.sGainDb : s.a.restGainDb, sib };
@@ -187,8 +193,8 @@ private:
         const size_t delayHops = std::min (decisionDelay, decisions.size() - 1);
         if (decCount > delayHops)
         {
-            const auto& d = decisions[(decW + decisions.size() - 1 - delayHops) % decisions.size()];
-            curLevel = d.level; curGate = d.gate; curSib = d.sib; curIsSib = d.isSib;
+            const auto& dd = decisions[(decW + decisions.size() - 1 - delayHops) % decisions.size()];
+            curLevel = dd.level; curGate = dd.gate; curSib = dd.sib; curIsSib = dd.isSib;
         }
     }
 
@@ -200,8 +206,8 @@ private:
     HighPass hp;
 
     int writePos = 0, hopPos = 0, hopZc = 0, voiceHold = 0, protectHold = 0;
-    double hopE = 0, hopEh = 0, prevSample = 0, levelE = 0;
-    float hopPeak = 0, floorDb = -60, refDb = -10.5f, desired = 0;
+    double hopE = 0, hopEh = 0, prevSample = 0, shortE = 0, fastE = 0, refE = 0;
+    float hopPeak = 0, floorDb = -60, desired = 0, staticHold = 0;
     bool levelInit = false;
     float curLevel = 0, curGate = 0, curSib = 0, levelDbS = 0, gateDbS = 0, sibDbS = 0;
     bool curIsSib = false;

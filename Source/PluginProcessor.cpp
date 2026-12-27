@@ -12,11 +12,12 @@ UnityVocalProAudioProcessor::UnityVocalProAudioProcessor()
 {
     auto p = [this] (const char* id) { return apvts.getRawParameterValue (id); };
     pMode = p (ids::mode); pLatency = p (ids::latencyProfile); pBypass = p (ids::bypass); pCapture = p (ids::transferCapture);
-    pAuto = p (ids::autoTarget); pTarget = p (ids::target); pHMin = p (ids::healthyMin); pHMax = p (ids::healthyMax);
-    pRes = p (ids::resolution); pSpeed = p (ids::speed); pSmooth = p (ids::smoothing); pRange = p (ids::maxRange);
+    pAutoGain = p (ids::autoGain); pTarget = p (ids::target); pOutput = p (ids::output); pAmount = p (ids::amount);
+    pPeaks = p (ids::peaks); pSpeed = p (ids::speed); pSmooth = p (ids::smoothing); pRange = p (ids::maxRange);
+    pBright = p (ids::brightness); pTone = p (ids::tone); pCross = p (ids::crossfade); pListenRest = p (ids::listenRest);
     pCeiling = p (ids::peakCeiling); pAtten = p (ids::attenuation); pFade = p (ids::fade); pProtect = p (ids::protection);
     pAmbience = p (ids::keepAmbience); pHardCut = p (ids::hardCut); pCleanOn = p (ids::cleanOn); pClean = p (ids::cleanAmount);
-    pRest = p (ids::restGain); pS = p (ids::sGain); pSens = p (ids::sensitivity); pListen = p (ids::listenS);
+    pRest = p (ids::restGain); pS = p (ids::sGain); pListen = p (ids::listenS);
 
     startTimerHz (10);
 }
@@ -31,12 +32,12 @@ UnityVocalProAudioProcessor::~UnityVocalProAudioProcessor()
 AnalysisSettings UnityVocalProAudioProcessor::readSettings() const
 {
     AnalysisSettings s;
-    s.autoTarget = pAuto->load() > 0.5f;
-    s.manualTargetDb = pTarget->load();
-    s.healthyMinDb = juce::jmin (pHMin->load(), pHMax->load());
-    s.healthyMaxDb = juce::jmax (pHMin->load(), pHMax->load());
-    s.syllable = pRes->load() > 0.5f;
-    s.speed = pSpeed->load() / 100.0f;
+    s.autoGain = pAutoGain->load() > 0.5f;
+    s.targetDb = pTarget->load();
+    s.outputDb = pOutput->load();
+    s.amount = pAmount->load() / 100.0f;
+    s.windowMs = speedToWindowMs (pSpeed->load());
+    s.peaks = pPeaks->load() / 100.0f;
     s.smoothingMs = pSmooth->load();
     s.maxRangeDb = pRange->load();
     s.peakCeilingDb = pCeiling->load();
@@ -47,7 +48,9 @@ AnalysisSettings UnityVocalProAudioProcessor::readSettings() const
     s.hardCut = pHardCut->load() > 0.5f;
     s.restGainDb = pRest->load();
     s.sGainDb = pS->load();
-    s.sensitivity = pSens->load() / 100.0f;
+    s.brightness = pBright->load() / 100.0f;
+    s.tone = pTone->load() / 100.0f;
+    s.crossfadeMs = pCross->load();
     return s;
 }
 
@@ -57,6 +60,7 @@ RenderOptions UnityVocalProAudioProcessor::readRenderOptions (bool bypassed) con
     o.cleanOn = pCleanOn->load() > 0.5f;
     o.cleanAmount = pClean->load() / 100.0f;
     o.listenS = pListen->load() > 0.5f;
+    o.listenRest = ! o.listenS && pListenRest->load() > 0.5f;
     o.bypass = bypassed;
     return o;
 }
@@ -187,7 +191,7 @@ void UnityVocalProAudioProcessor::runLive (juce::AudioBuffer<float>& buffer, boo
     LiveProcessor::Settings ls;
     ls.a = readSettings();
     const auto ro = readRenderOptions (bypassed);
-    ls.cleanOn = ro.cleanOn; ls.cleanAmount = ro.cleanAmount; ls.listenS = ro.listenS;
+    ls.cleanOn = ro.cleanOn; ls.cleanAmount = ro.cleanAmount; ls.listenS = ro.listenS; ls.listenRest = ro.listenRest;
     live.process (buffer, ls, juce::roundToInt (pLatency->load()) == (int) LatencyProfile::record, bypassed);
 }
 
@@ -285,7 +289,10 @@ void UnityVocalProAudioProcessor::timerCallback()
 
     status.state = stateLive;
     status.referenceDb = live.getReferenceDb();
-    status.targetDb = s.autoTarget ? live.getReferenceDb() : s.manualTargetDb;
+    status.inputDb = live.getReferenceDb();
+    status.outputDb = s.autoGain ? live.getReferenceDb() + s.outputDb : s.targetDb;
+    status.targetDb = s.targetDb;
+    status.brightnessThreshold = uvp::brightnessThresholdFor (0.35f, s.brightness);
     status.noiseFloorDb = live.getNoiseFloorDb();
     status.referenceFound = true;
 }
@@ -298,6 +305,9 @@ void UnityVocalProAudioProcessor::publishPlanStatus (const GainPlan& plan)
     status.phrases = (int) plan.phrases.size();
     status.sibilants = plan.numSibilants;
     status.referenceFound = plan.referenceFound;
+    status.inputDb = plan.inputDb;
+    status.outputDb = plan.outputDb;
+    status.brightnessThreshold = plan.brightnessThreshold;
 }
 
 void UnityVocalProAudioProcessor::updateAraPlans (const AnalysisSettings& s)
@@ -323,6 +333,7 @@ void UnityVocalProAudioProcessor::updateAraPlans (const AnalysisSettings& s)
         auto plan = std::make_shared<GainPlan> (computePlan (*features, s));
         publishPlanStatus (*plan);
         publishDisplay (*features, *plan);
+        status.autoBrightness = features->autoBrightness;
         renderer->setPlan (source, std::move (plan), features);
         key.version = source->getFeaturesVersion();
         key.settings = s;
@@ -394,6 +405,7 @@ void UnityVocalProAudioProcessor::updateTransfer (const AnalysisSettings& s)
         auto plan = std::make_shared<GainPlan> (computePlan (*transferFeatures, s));
         publishPlanStatus (*plan);
         publishDisplay (*transferFeatures, *plan);
+        status.autoBrightness = transferFeatures->autoBrightness;
         {
             const juce::SpinLock::ScopedLockType sl (transferLock);
             transferPlan = std::move (plan);
@@ -450,6 +462,8 @@ void UnityVocalProAudioProcessor::publishDisplay (const VocalFeatures& f, const 
         for (size_t c = c0; c < std::min (cols, c1 + 1); ++c) d->voiced[c] = 1;
     }
     d->targetDb = plan.targetDb;
+    d->inputDb = plan.inputDb;
+    d->outputDb = plan.outputDb;
     d->referenceDb = plan.referenceDb;
     d->referenceFound = plan.referenceFound;
 
@@ -488,21 +502,28 @@ void UnityVocalProAudioProcessor::analyseButtonPressed()
 
 juce::StringArray UnityVocalProAudioProcessor::getFactoryPresetNames()
 {
-    return { "Rap - Voz principal", "Balada - Intimo", "Coros y dobles", "Podcast" };
+    return { "Rap / Hip hop", juce::String::fromUTF8 ("Mel\xc3\xb3" "dica con gritos"), "Balada - Intimo", "Coros y dobles", "Podcast" };
 }
 
 void UnityVocalProAudioProcessor::loadFactoryPreset (int index)
 {
     struct V { const char* id; float value; };
     static const std::vector<std::vector<V>> presets {
-        { { ids::resolution, 0 }, { ids::speed, 75 }, { ids::smoothing, 30 }, { ids::maxRange, 12 },
-          { ids::attenuation, -12 }, { ids::fade, 50 }, { ids::protection, 70 }, { ids::sGain, -5 }, { ids::restGain, 0 }, { ids::sensitivity, 65 } },
-        { { ids::resolution, 0 }, { ids::speed, 45 }, { ids::smoothing, 80 }, { ids::maxRange, 9 },
-          { ids::attenuation, -8 }, { ids::fade, 90 }, { ids::protection, 110 }, { ids::sGain, -3 }, { ids::restGain, 0 }, { ids::sensitivity, 55 } },
-        { { ids::resolution, 0 }, { ids::speed, 50 }, { ids::smoothing, 60 }, { ids::maxRange, 9 },
-          { ids::attenuation, -14 }, { ids::fade, 70 }, { ids::protection, 80 }, { ids::sGain, -6 }, { ids::restGain, 0 }, { ids::sensitivity, 70 } },
-        { { ids::resolution, 1 }, { ids::speed, 60 }, { ids::smoothing, 45 }, { ids::maxRange, 12 },
-          { ids::attenuation, -15 }, { ids::fade, 60 }, { ids::protection, 90 }, { ids::sGain, -4 }, { ids::restGain, 0 }, { ids::sensitivity, 60 },
+        // Rap / hip hop: emparejado fuerte y rapido, golpes frenados
+        { { ids::amount, 80 }, { ids::speed, 75 }, { ids::peaks, 65 }, { ids::smoothing, 30 },
+          { ids::attenuation, -12 }, { ids::fade, 50 }, { ids::protection, 70 }, { ids::sGain, -6 }, { ids::restGain, 0 }, { ids::brightness, 0 }, { ids::tone, 45 } },
+        // Melodica con gritos: emparejado medio, natural, mucho freno de golpes
+        { { ids::amount, 70 }, { ids::speed, 55 }, { ids::peaks, 75 }, { ids::smoothing, 45 },
+          { ids::attenuation, -8 }, { ids::fade, 90 }, { ids::protection, 100 }, { ids::sGain, -5 }, { ids::restGain, 0 }, { ids::brightness, 0 }, { ids::tone, 45 } },
+        // Balada intima: suave, respira
+        { { ids::amount, 55 }, { ids::speed, 40 }, { ids::peaks, 40 }, { ids::smoothing, 70 },
+          { ids::attenuation, -6 }, { ids::fade, 110 }, { ids::protection, 120 }, { ids::sGain, -4 }, { ids::restGain, 0 }, { ids::brightness, 0 }, { ids::tone, 45 } },
+        // Coros y dobles: muy parejos
+        { { ids::amount, 85 }, { ids::speed, 60 }, { ids::peaks, 60 }, { ids::smoothing, 40 },
+          { ids::attenuation, -14 }, { ids::fade, 70 }, { ids::protection, 80 }, { ids::sGain, -8 }, { ids::restGain, 0 }, { ids::brightness, 0 }, { ids::tone, 45 } },
+        // Podcast / dialogo
+        { { ids::amount, 75 }, { ids::speed, 60 }, { ids::peaks, 50 }, { ids::smoothing, 45 },
+          { ids::attenuation, -15 }, { ids::fade, 60 }, { ids::protection, 90 }, { ids::sGain, -5 }, { ids::restGain, 0 }, { ids::brightness, 0 }, { ids::tone, 45 },
           { ids::cleanOn, 1 }, { ids::cleanAmount, 40 } },
     };
     if (index < 0 || index >= (int) presets.size()) return;

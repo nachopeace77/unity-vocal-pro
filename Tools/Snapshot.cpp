@@ -42,9 +42,19 @@ int main (int argc, char** argv)
         juce::dsp::IIR::Filter<float> hp; hp.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass (fs, 5500.0);
         for (double fr : { 0.3, 0.7 }) { size_t s0 = st + (size_t) (s * fs * fr); for (size_t i = s0; i < s0 + (size_t) (0.08 * fs) && i < x.size(); ++i) x[i] = hp.processSample (gs (rng) * a); }
     };
-    noise (1.5);
-    const float lv[] = { -16, -10.5f, -21, -6.5f, -13, -18, -10, -8 };
-    for (float l : lv) { phrase (2.2 + 0.6 * (l > -12), l); noise (0.9); }
+    if (argc > 3)
+    {
+        // voz real: archivo de muestras float mono a 48 kHz
+        juce::MemoryBlock mb; juce::File (argv[3]).loadFileAsData (mb);
+        const float* src = (const float*) mb.getData();
+        x.assign (src, src + mb.getSize() / sizeof (float));
+    }
+    else
+    {
+        noise (1.5);
+        const float lv[] = { -16, -10.5f, -21, -6.5f, -13, -18, -10, -8 };
+        for (float l : lv) { phrase (2.2 + 0.6 * (l > -12), l); noise (0.9); }
+    }
 
     set (uvp::ids::mode, 1);
     set (uvp::ids::transferCapture, 1);
@@ -60,10 +70,11 @@ int main (int argc, char** argv)
                 gPh.pos = (juce::int64) p; proc->processBlock (buf, midi);
             }
             set (uvp::ids::transferCapture, 0);
-            juce::Timer::callAfterDelay (3000, [=]
+            juce::Timer::callAfterDelay (gX.size() > (size_t) (100 * fs) ? 6000 : 3000, [=]
             {
                 juce::AudioBuffer<float> b2 (1, block); juce::MidiBuffer m2;
-                for (size_t p = (size_t) (9.0 * fs); p < (size_t) (11.5 * fs); p += block)
+                const size_t from = gX.size() > (size_t) (100 * fs) ? (size_t) (95.0 * fs) : (size_t) (9.0 * fs);
+                for (size_t p = from; p < from + (size_t) (2.5 * fs) && p + block <= gX.size(); p += block)
                 {
                     for (int i = 0; i < block; ++i) b2.setSample (0, i, gX[p + (size_t) i]);
                     gPh.pos = (juce::int64) p; proc->processBlock (b2, m2);

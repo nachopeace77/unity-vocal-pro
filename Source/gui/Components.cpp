@@ -105,15 +105,25 @@ void WaveformView::paint (juce::Graphics& g)
                 sibCount += d.sibilant[(size_t) c];
                 voicedCount += d.voiced[(size_t) c];
             }
-            const float amp = (float) std::sqrt (pw / juce::jmax (1, n));
+            const float barDb = powerToDb (pw / juce::jmax (1, n));
             const bool vc = voicedCount * 2 >= n;
             const bool sb = showS && sibCount * 3 >= n;
-            float h = plot.getHeight() * juce::jlimit (0.0f, 0.86f, amp * 2.4f);
+            const bool sMark = showS && sibCount > 0 && ! sb;
+            // altura relativa al nivel tipico de la toma (asi una voz grabada baja tambien se ve grande)
+            const float rel = juce::jlimit (0.0f, 1.0f, (barDb - (d.inputDb - 30.0f)) / 38.0f);
+            float h = plot.getHeight() * 0.86f * rel * rel;
             if (! vc && ! sb) h = juce::jlimit (3.0f, 9.0f, h);
             else h = juce::jmax (h, 14.0f);
             const juce::Colour col = sb ? amber : (vc ? (b % 2 ? cyan : juce::Colour (0xff36b4ea)) : silence);
             g.setColour (col.withAlpha (vc || sb ? 1.0f : 0.9f));
             g.fillRoundedRectangle (plot.getX() + (float) b * slot + (slot - bw) * 0.5f, cy - h * 0.5f, bw, h, 2.0f);
+            if (sMark)
+            {
+                g.setColour (amber);
+                const float xm = plot.getX() + (float) b * slot + (slot - bw) * 0.5f;
+                g.fillRoundedRectangle (xm, cy - h * 0.5f - 5.0f, bw, 3.0f, 1.0f);
+                g.fillRoundedRectangle (xm, cy + h * 0.5f + 2.0f, bw, 3.0f, 1.0f);
+            }
         }
     }
 
@@ -124,8 +134,9 @@ void WaveformView::paint (juce::Graphics& g)
         juce::Path dashed; juce::PathStrokeType (1.0f).createDashedStroke (dashed, line, dash, 2);
         g.setColour (text.withAlpha (0.55f));
         g.fillPath (dashed);
-        const auto tag = juce::String ("OBJETIVO ") + (d.referenceFound ? "AUTO " : "") + juce::String (d.targetDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB RMS";
-        auto tagR = juce::Rectangle<float> (plot.getRight() - 196, cy - 21, 192, 16);
+        const auto tag = juce::String ("ENTRADA ") + juce::String (d.inputDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92"))
+                       + juce::String::fromUTF8 ("  \xe2\x86\x92  ") + "SALIDA " + juce::String (d.outputDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB RMS";
+        auto tagR = juce::Rectangle<float> (plot.getRight() - 262, r.getBottom() - 28, 258, 18);
         g.setColour (well.withAlpha (0.85f));
         g.fillRoundedRectangle (tagR, 4.0f);
         g.setColour (textSoft);
@@ -133,31 +144,42 @@ void WaveformView::paint (juce::Graphics& g)
         g.drawText (tag, tagR, juce::Justification::centred);
     }
 
-    // ---- curva de ganancia
+    // ---- curva de ganancia (emparejado): un punto por barra, suavizada para leerla facil
+    std::vector<juce::Point<float>> curvePts;
+    auto gy = [&] (float db) { return cy - juce::jlimit (-12.0f, 12.0f, db) * halfH / 12.0f * 0.8f; };
     if (showLevel)
     {
-        auto gy = [&] (float db) { return cy - juce::jlimit (-18.0f, 18.0f, db) * halfH / 18.0f; };
+        const int pts = 170;
+        std::vector<float> v ((size_t) pts, 0.0f);
+        for (int b = 0; b < pts; ++b)
+        {
+            const int c0 = b * cols / pts, c1 = juce::jmax (c0 + 1, (b + 1) * cols / pts);
+            double acc = 0; int cnt = 0;
+            for (int c = c0; c < c1 && c < cols; ++c) { acc += d.gainDb[(size_t) c]; ++cnt; }
+            v[(size_t) b] = (float) (acc / juce::jmax (1, cnt));
+        }
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            auto t = v;
+            for (int b = 1; b < pts - 1; ++b) v[(size_t) b] = 0.25f * t[(size_t) b - 1] + 0.5f * t[(size_t) b] + 0.25f * t[(size_t) b + 1];
+        }
         juce::Path curve;
-        for (int c = 0; c < cols; ++c)
+        for (int b = 0; b < pts; ++b)
         {
-            const float x = colX (c), y = gy (d.gainDb[(size_t) c]);
-            if (c == 0) curve.startNewSubPath (x, y); else curve.lineTo (x, y);
+            const juce::Point<float> pt (plot.getX() + plot.getWidth() * ((float) b + 0.5f) / (float) pts, gy (v[(size_t) b]));
+            curvePts.push_back (pt);
+            if (b == 0) curve.startNewSubPath (pt); else curve.lineTo (pt);
         }
-        for (int i = 3; i >= 1; --i) { g.setColour (mint.withAlpha (0.06f * (float) (4 - i))); g.strokePath (curve, juce::PathStrokeType (2.0f + (float) i * 2.0f)); }
+        for (int i = 3; i >= 1; --i) { g.setColour (mint.withAlpha (0.06f * (float) (4 - i))); g.strokePath (curve, juce::PathStrokeType (2.0f + (float) i * 2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); }
         g.setColour (mint);
-        g.strokePath (curve, juce::PathStrokeType (2.0f));
-
-        // puntos en cada frase
-        for (auto& ph : d.phrases)
-        {
-            const float x = secX (ph.startSec + juce::jmin (0.4, 0.25 * (ph.endSec - ph.startSec)));
-            const auto c = juce::jlimit (0, cols - 1, (int) ((x - plot.getX()) / plot.getWidth() * (float) cols));
-            const auto pt = juce::Rectangle<float> (10, 10).withCentre ({ x, gy (d.gainDb[(size_t) c]) });
-            g.setColour (mint.withAlpha (0.3f)); g.fillEllipse (pt.expanded (3));
-            g.setColour (well); g.fillEllipse (pt);
-            g.setColour (mint); g.drawEllipse (pt, 2.0f);
-        }
+        g.strokePath (curve, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
+    auto curveYAt = [&] (float x)
+    {
+        if (curvePts.empty()) return cy;
+        const auto i = (size_t) juce::jlimit (0, (int) curvePts.size() - 1, (int) ((x - plot.getX()) / plot.getWidth() * (float) curvePts.size()));
+        return curvePts[i].y;
+    };
 
     // ---- etiquetas de frases: primero la referencia, luego las mas corregidas, sin encimarse
     {
@@ -189,6 +211,16 @@ void WaveformView::paint (juce::Graphics& g)
             for (auto& pr : placed) clash |= pr.expanded (6, 0).intersects (chip);
             if (clash) continue;
             placed.push_back (chip);
+            if (showLevel)
+            {
+                const float xd = secX (0.5 * (ph.startSec + ph.endSec));
+                const auto pt = juce::Rectangle<float> (10, 10).withCentre ({ xd, curveYAt (xd) });
+                g.setColour (mint.withAlpha (0.3f)); g.fillEllipse (pt.expanded (3));
+                g.setColour (well); g.fillEllipse (pt);
+                g.setColour (mint); g.drawEllipse (pt, 2.0f);
+                g.setColour (mint.withAlpha (0.25f));
+                g.drawLine (xd, chip.getBottom(), xd, pt.getY() - 3, 1.0f);
+            }
             g.setColour (well.withAlpha (0.88f));
             g.fillRoundedRectangle (chip, 4.0f);
             if (ph.isReference) { g.setColour (juce::Colour (0xff2d5560)); g.drawRoundedRectangle (chip, 4.0f, 1.0f); }

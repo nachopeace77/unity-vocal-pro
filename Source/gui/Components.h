@@ -68,6 +68,8 @@ public:
         slider.setBounds (getLocalBounds().removeFromTop ((int) diameter).withSizeKeepingCentre ((int) diameter, (int) diameter));
     }
 
+    void setTooltip (const juce::String& t) { slider.setTooltip (t); }
+
     void paint (juce::Graphics& g) override
     {
         using namespace theme;
@@ -93,73 +95,164 @@ protected:
 };
 
 //==============================================================================
-/** Perilla grande del objetivo: en AUTO muestra la referencia que encontro el plugin.
-    Si la giras, pasa a objetivo manual. */
-class TargetKnob final : public KnobControl, private juce::Timer
+/** Perilla grande de Nivel: sin AUTO GAIN es el OBJETIVO (dB RMS); con AUTO GAIN pasa a SALIDA (dB). */
+class MainLevelKnob final : public juce::Component, private juce::Timer
 {
 public:
-    TargetKnob (UnityVocalProAudioProcessor& p)
-        : KnobControl (p.apvts, ids::target, "OBJETIVO", 176.0f, {}, true), proc (p)
+    explicit MainLevelKnob (UnityVocalProAudioProcessor& p)
+        : proc (p),
+          target (p.apvts, ids::target, "OBJETIVO", 176.0f, {}, true),
+          output (p.apvts, ids::output, "SALIDA", 176.0f, {}, true)
     {
-        slider.onDragStart = [this]
-        {
-            if (auto* a = proc.apvts.getParameter (ids::autoTarget); a != nullptr && a->getValue() > 0.5f)
-                a->setValueNotifyingHost (0.0f);
-        };
+        addAndMakeVisible (target);
+        addChildComponent (output);
+        target.setInterceptsMouseClicks (true, true);
         startTimerHz (10);
+        timerCallback();
+    }
+
+    void resized() override { target.setBounds (getLocalBounds()); output.setBounds (getLocalBounds()); }
+
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        using namespace theme;
+        const auto& f = Fonts::get();
+        const auto c = juce::Point<float> ((float) getWidth() * 0.5f, 88.0f);
+        const auto& k = autoGain ? output : target;
+        const float v = (float) k.slider.getValue();
+        juce::String num = juce::String (v, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92"));
+        if (autoGain && v > 0.05f) num = "+" + num;
+        g.setColour (text);
+        g.setFont (f.number (20.0f));
+        g.drawText (num, juce::Rectangle<float> (110, 24).withCentre ({ c.x, c.y - 8 }), juce::Justification::centred);
+        g.setColour (mint);
+        drawSpaced (g, autoGain ? "dB" : "dB RMS", juce::Rectangle<float> (100, 12).withCentre ({ c.x, c.y + 11 }), f.label (10.0f), 1.0f, juce::Justification::centred);
+        g.setColour (muted);
+        drawSpaced (g, autoGain ? "AUTO GAIN" : "OBJETIVO", juce::Rectangle<float> (100, 12).withCentre ({ c.x, c.y + 23 }), f.label (9.0f), 1.5f, juce::Justification::centred);
+    }
+
+private:
+    void timerCallback() override
+    {
+        const bool ag = proc.apvts.getRawParameterValue (ids::autoGain)->load() > 0.5f;
+        if (ag != autoGain || ! started)
+        {
+            autoGain = ag; started = true;
+            target.setVisible (! ag);
+            output.setVisible (ag);
+        }
+        repaint();
+    }
+
+    UnityVocalProAudioProcessor& proc;
+    KnobControl target, output;
+    bool autoGain = false, started = false;
+};
+
+//==============================================================================
+/** Fader con boton de solo debajo (como splitS): S = escuchar solo esta parte. */
+class SoloFader final : public juce::Component
+{
+public:
+    SoloFader (APVTS& state, const juce::String& paramId, const juce::String& soloId, const juce::String& labelText, juce::Colour led)
+        : label (labelText), colour (led)
+    {
+        slider.setSliderStyle (juce::Slider::LinearVertical);
+        slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        slider.getProperties().set ("led", led.toString());
+        slider.onValueChange = [this] { repaint(); };
+        slider.setDoubleClickReturnValue (true, 0.0);
+        addAndMakeVisible (slider);
+        attachment = std::make_unique<APVTS::SliderAttachment> (state, paramId, slider);
+
+        solo.setButtonText ("S");
+        LookAndFeel3D::setStyle (solo, "chip");
+        solo.getProperties().set ("fontSize", 12.0f);
+        solo.getProperties().set ("tracking", 0.0f);
+        solo.setClickingTogglesState (true);
+        solo.setTooltip ("Solo: escucha solo " + labelText);
+        addAndMakeVisible (solo);
+        soloAttachment = std::make_unique<APVTS::ButtonAttachment> (state, soloId, solo);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        solo.setBounds (r.removeFromBottom (26).withSizeKeepingCentre (30, 24));
+        r.removeFromBottom (36);
+        slider.setBounds (r);
     }
 
     void paint (juce::Graphics& g) override
     {
         using namespace theme;
         const auto& f = Fonts::get();
-        auto r = getLocalBounds().toFloat().withTrimmedTop (diameter + 2);
+        auto r = getLocalBounds().toFloat().withTrimmedBottom (26).removeFromBottom (36);
+        g.setColour (text);
+        g.setFont (f.number (12.5f));
+        g.drawText (slider.getTextFromValue (slider.getValue()), r.removeFromTop (18), juce::Justification::centred);
+        g.setColour (colour.interpolatedWith (muted, 0.4f));
+        drawSpaced (g, label, r.removeFromTop (16), f.label (12.0f), 2.0f, juce::Justification::centred);
+    }
+
+    juce::Slider slider;
+    juce::TextButton solo;
+
+private:
+    juce::String label;
+    juce::Colour colour;
+    std::unique_ptr<APVTS::SliderAttachment> attachment;
+    std::unique_ptr<APVTS::ButtonAttachment> soloAttachment;
+};
+
+//==============================================================================
+/** Barra Bright / Dark (como splitS). En el centro = calibrado automatico para esta voz. */
+class BrightnessSlider final : public juce::Component
+{
+public:
+    explicit BrightnessSlider (APVTS& state)
+    {
+        slider.setSliderStyle (juce::Slider::LinearVertical);
+        slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        slider.getProperties().set ("led", theme::amber.toString());
+        slider.setDoubleClickReturnValue (true, 0.0);
+        slider.onValueChange = [this] { repaint(); };
+        slider.setTooltip ("Bright/Dark: en el centro (AUTO) se calibra solo con tu voz. Arriba detecta solo las S mas brillantes; abajo detecta mas. Doble clic = AUTO");
+        addAndMakeVisible (slider);
+        attachment = std::make_unique<APVTS::SliderAttachment> (state, ids::brightness, slider);
+    }
+
+    void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (18).withTrimmedBottom (34)); }
+
+    void paint (juce::Graphics& g) override
+    {
+        using namespace theme;
+        const auto& f = Fonts::get();
+        auto r = getLocalBounds().toFloat();
         g.setColour (muted);
-        drawSpaced (g, refLabel, r.removeFromTop (15), f.label (11.0f), 2.0f, juce::Justification::centred);
+        drawSpaced (g, "BRIGHT", r.removeFromTop (16), f.label (10.5f), 1.5f, juce::Justification::centred);
+        auto bottom = r.removeFromBottom (34);
+        drawSpaced (g, "DARK", bottom.removeFromTop (16), f.label (10.5f), 1.5f, juce::Justification::centred);
+        const float v = (float) slider.getValue();
+        g.setColour (std::abs (v) < 0.5f ? mint : amber);
+        g.setFont (f.number (11.5f));
+        g.drawText (std::abs (v) < 0.5f ? juce::String ("AUTO") : (v > 0 ? "+" : "") + juce::String (juce::roundToInt (v)), bottom, juce::Justification::centred);
     }
 
     void paintOverChildren (juce::Graphics& g) override
     {
-        using namespace theme;
-        const auto& f = Fonts::get();
-        const auto c = slider.getBounds().toFloat().getCentre();
-        g.setColour (text);
-        g.setFont (f.number (20.0f));
-        g.drawText (juce::String (shownDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")),
-                    juce::Rectangle<float> (100, 24).withCentre ({ c.x, c.y - 8 }), juce::Justification::centred);
-        g.setColour (mint);
-        drawSpaced (g, "dB RMS", juce::Rectangle<float> (100, 12).withCentre ({ c.x, c.y + 11 }), f.label (10.0f), 1.0f, juce::Justification::centred);
-        g.setColour (muted);
-        drawSpaced (g, isAuto ? "AUTO" : "MANUAL", juce::Rectangle<float> (100, 12).withCentre ({ c.x, c.y + 23 }), f.label (9.0f), 1.5f, juce::Justification::centred);
+        // marca del punto calibrado (centro)
+        const auto sb = slider.getBounds().toFloat();
+        const float y = sb.getY() + 4 + (sb.getHeight() - 8) * 0.5f;
+        g.setColour (theme::mint);
+        g.fillRoundedRectangle (sb.getCentreX() + 7, y - 1.5f, 9, 3, 1.5f);
+        g.fillRoundedRectangle (sb.getCentreX() - 16, y - 1.5f, 9, 3, 1.5f);
     }
+
+    juce::Slider slider;
 
 private:
-    void timerCallback() override
-    {
-        isAuto = proc.apvts.getRawParameterValue (ids::autoTarget)->load() > 0.5f;
-        const float manual = proc.apvts.getRawParameterValue (ids::target)->load();
-        const float target = isAuto ? proc.status.targetDb.load() : manual;
-        const auto range = slider.getNormalisableRange();
-        const float prop = (float) range.convertTo0to1 (juce::jlimit ((double) range.start, (double) range.end, (double) target));
-
-        juce::String lbl = "OBJETIVO";
-        if (auto d = proc.getDisplayData(); d != nullptr && isAuto)
-            for (size_t i = 0; i < d->phrases.size(); ++i)
-                if (d->phrases[i].isReference) { lbl = "OBJETIVO  " + juce::String::fromUTF8 ("\xc2\xb7") + "  REF. FRASE " + juce::String ((int) i + 1); break; }
-
-        if (std::abs (prop - lastProp) > 1.0e-4f || std::abs (target - shownDb) > 0.05f || lbl != refLabel)
-        {
-            lastProp = prop; shownDb = target; refLabel = lbl;
-            slider.getProperties().set ("displayProportion", prop);
-            slider.repaint();
-            repaint();
-        }
-    }
-
-    UnityVocalProAudioProcessor& proc;
-    bool isAuto = true;
-    float shownDb = -10.5f, lastProp = -1.0f;
-    juce::String refLabel { "OBJETIVO" };
+    std::unique_ptr<APVTS::SliderAttachment> attachment;
 };
 
 //==============================================================================

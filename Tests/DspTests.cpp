@@ -14,8 +14,64 @@ using namespace uvp;
 static int failures = 0;
 static void check (bool ok, const char* what) { std::printf ("%s  %s\n", ok ? "OK  " : "FALLA", what); if (! ok) ++failures; }
 
-int main()
+static int realVocal (const char* path)
 {
+    juce::File f (path);
+    juce::MemoryBlock mb; f.loadFileAsData (mb);
+    const auto n = (int64_t) (mb.getSize() / sizeof (float));
+    const float* x = (const float*) mb.getData();
+    const double fs = 48000.0;
+    auto t0 = juce::Time::getMillisecondCounterHiRes();
+    auto feats = computeFeatures (x, n, fs);
+    auto t1 = juce::Time::getMillisecondCounterHiRes();
+    std::printf ("voz real: %.1f s analizada en %.0f ms  ruido %.1f dB  brillo auto %.3f\n", n / fs, t1 - t0, feats.noiseFloorDb, feats.autoBrightness);
+
+    auto spread = [&] (const GainPlan* plan, const char* label)
+    {
+        const int w = (int) (0.4 * fs);
+        std::vector<float> lv; float maxPk = -150.0f;
+        for (int64_t a = 0; a + w <= n; a += w)
+        {
+            double p = 0; int c = 0;
+            for (int64_t i = a; i < a + w; ++i)
+            {
+                const float g = plan != nullptr ? plan->gainAt (i) : 1.0f;
+                const float y = x[i] * g;
+                maxPk = std::max (maxPk, std::abs (y));
+                if (plan != nullptr && plan->isSibilantAt (i)) continue;
+                p += (double) y * y; ++c;
+            }
+            const float d = powerToDb (p / std::max (1, c));
+            if (d > (plan != nullptr ? plan->outputDb - 25.0f : -50.0f)) lv.push_back (d);
+        }
+        std::sort (lv.begin(), lv.end());
+        auto pc = [&] (double q) { return lv[(size_t) (q * (double) (lv.size() - 1))]; };
+        std::printf ("  %-30s p5 %6.1f  p25 %6.1f  p50 %6.1f  p75 %6.1f  p95 %6.1f  | IQR %4.1f  90%% %4.1f  pico %5.1f dBFS\n",
+                     label, pc (0.05), pc (0.25), pc (0.5), pc (0.75), pc (0.95), pc (0.75) - pc (0.25), pc (0.95) - pc (0.05), gainToDb (maxPk));
+    };
+    spread (nullptr, "original");
+    for (float amt : { 0.5f, 0.7f, 0.85f })
+    {
+        AnalysisSettings s; s.amount = amt;
+        auto t2 = juce::Time::getMillisecondCounterHiRes();
+        auto plan = computePlan (feats, s);
+        auto t3 = juce::Time::getMillisecondCounterHiRes();
+        char label[64]; std::snprintf (label, sizeof label, "cantidad %d%% (plan %.0f ms)", (int) (amt * 100), t3 - t2);
+        spread (&plan, label);
+        if (amt > 0.69f && amt < 0.71f)
+            std::printf ("  entrada %.1f -> salida %.1f dB RMS, base %+.1f dB, frases %zu, S %d, umbral S %.3f\n",
+                         plan.inputDb, plan.outputDb, plan.staticGainDb, plan.phrases.size(), plan.numSibilants, plan.brightnessThreshold);
+    }
+    AnalysisSettings ag; ag.autoGain = true;
+    auto pag = computePlan (feats, ag);
+    spread (&pag, "AUTO GAIN (cantidad 70%)");
+    return 0;
+}
+
+int main (int argc, char** argv)
+{
+    if (argc > 1) return realVocal (argv[1]);
+
     const double fs = 48000.0;
     std::mt19937 rng (7);
     std::normal_distribution<float> gauss (0.0f, 1.0f);
@@ -63,6 +119,7 @@ int main()
 
     AnalysisSettings s;
     s.peakCeilingDb = 6.0f; // aqui se mide la precision del nivelado (el techo se prueba aparte)
+    s.amount = 1.0f;        // emparejado completo para medir la precision
     auto plan = computePlan (feats, s);
     std::printf ("      frases %zu  referencia %.1f dB RMS (%s)  objetivo %.1f  S %d\n",
                  plan.phrases.size(), plan.referenceDb, plan.referenceFound ? "encontrada" : "estimada",
@@ -72,7 +129,7 @@ int main()
                      ph.start / fs, ph.end / fs, ph.levelDb, ph.gainDb, ph.isReference ? "  <- referencia" : "");
 
     check (plan.phrases.size() == 5, "5 frases detectadas");
-    check (plan.referenceFound && plan.referenceDb >= -12.0f && plan.referenceDb <= -9.0f, "referencia sana entre -12 y -9");
+    check (plan.referenceFound && std::abs (plan.outputDb - s.targetDb) < 0.1f, "la salida tipica queda en el objetivo");
     check (plan.numSibilants >= 4, "S detectadas");
 
     // despues de aplicar la curva, cada frase debe quedar cerca del objetivo
@@ -84,13 +141,13 @@ int main()
         for (int64_t i = a; i < b; ++i)
         {
             if (plan.isSibilantAt (i)) continue;
-            const float y = x[(size_t) i] * plan.gainAt (i) / dbToGain (s.restGainDb);
+            const float y = x[(size_t) i] * plan.gainAt (i);
             p += (double) y * y; ++cnt;
         }
         const float outDb = powerToDb (p / (double) std::max<int64_t> (1, cnt));
         std::printf ("        salida frase %.2fs -> %.1f dB RMS\n", ph.start / fs, outDb);
         // si la frase pide mas que el Rango maximo, se queda en el limite (+/-12 dB)
-        const float expected = std::abs (plan.targetDb - ph.levelDb) <= s.maxRangeDb ? plan.targetDb : ph.levelDb + ph.gainDb;
+        const float expected = plan.targetDb;
         if (std::abs (outDb - expected) > 1.5f) allNear = false;
     }
     check (allNear, "frases a +/-1.5 dB del objetivo (respetando el Rango maximo)");
@@ -99,17 +156,19 @@ int main()
     {
         const float gSil = plan.gainAt ((int64_t) (0.3 * fs));
         std::printf ("      ganancia en silencio inicial: %.1f dB\n", gainToDb (gSil));
-        check (gainToDb (gSil) < -8.0f && gainToDb (gSil) > -12.5f, "silencio atenuado suave (no a cero)");
+        const float rel = gainToDb (gSil) - plan.staticGainDb;
+        std::printf ("      silencio relativo a la ganancia de base: %.1f dB\n", rel);
+        check (rel < -8.0f && rel > -12.5f, "silencio atenuado suave (no a cero)");
     }
 
     // el techo de picos frena la subida (sin limitar) cuando hace falta
     {
         AnalysisSettings s2; s2.peakCeilingDb = -6.0f;
         auto p2 = computePlan (feats, s2);
-        float maxBoost = 0.0f;
-        for (auto& ph : p2.phrases) maxBoost = std::max (maxBoost, ph.gainDb);
-        std::printf ("      con techo -6 dBFS la mayor subida es %+.1f dB\n", maxBoost);
-        check (maxBoost < 8.0f, "el techo de picos reduce la subida");
+        float maxPk = -150.0f;
+        for (size_t i = 0; i < x.size(); i += 16) maxPk = std::max (maxPk, gainToDb (std::abs (x[i]) * p2.gainAt ((int64_t) i)));
+        std::printf ("      con techo -6 dBFS el pico de salida es %.1f dBFS\n", maxPk);
+        check (maxPk < -5.0f, "el techo de picos frena la subida");
     }
 
     // ---- Reductor: con cantidad 0 debe devolver la senal identica retrasada N muestras
@@ -165,7 +224,7 @@ int main()
     for (int prof = 0; prof < 2; ++prof)
     {
         LiveProcessor lp; lp.prepare (fs, 256, 1);
-        LiveProcessor::Settings ls; ls.a.peakCeilingDb = 6.0f; ls.cleanOn = true; ls.cleanAmount = 0.3f;
+        LiveProcessor::Settings ls; ls.a.peakCeilingDb = 6.0f; ls.cleanOn = true; ls.cleanAmount = 0.3f; ls.a.autoGain = true;
         std::vector<float> y (x.size());
         juce::AudioBuffer<float> b (1, 256);
         bool finite = true;
@@ -184,7 +243,7 @@ int main()
         std::printf ("      Live %s: latencia %.1f ms, frase baja %.1f -> %.1f dB RMS\n",
                      prof == 0 ? "Mezcla" : "Grabacion", 1000.0 * lat / fs, ph.levelDb, outDb);
         check (finite, prof == 0 ? "Live Mezcla sin valores invalidos" : "Live Grabacion sin valores invalidos");
-        check (outDb > ph.levelDb + 4.0f, prof == 0 ? "Live Mezcla sube la frase baja" : "Live Grabacion sube la frase baja");
+        check (outDb > ph.levelDb + 3.0f, prof == 0 ? "Live Mezcla sube la frase baja" : "Live Grabacion sube la frase baja");
     }
 
     std::printf ("\n%s (%d fallas)\n", failures == 0 ? "TODO OK" : "HAY FALLAS", failures);

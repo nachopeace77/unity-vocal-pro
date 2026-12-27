@@ -2,12 +2,14 @@
 // Analisis offline de la pista completa (modos ARA y Transfer).
 //
 // Paso 1 (pesado, una vez por toma): computeFeatures()
-//   Mide cada 5 ms: RMS, pico, proporcion de agudos (S) y cruces por cero.
-//   Estima el piso de ruido de la sala y la huella espectral del ruido en los silencios.
+//   Mide cada 5 ms: RMS, pico, brillo (energia aguda) y ruido (planitud espectral).
+//   Estima el piso de ruido, la huella del ruido de sala y calibra solo el umbral de las S.
 //
 // Paso 2 (ligero, cada vez que mueves una perilla): computePlan()
-//   Detecta voz / silencio / S, arma frases o silabas, busca la frase "sana"
-//   de referencia (-12 a -9 dB RMS) y calcula la curva de ganancia final.
+//   1) Ganancia de base: lleva la voz al objetivo (o la deja igual con AUTO GAIN).
+//   2) Emparejado continuo: ventanas cortas bajan los gritos y suben lo debil (Cantidad).
+//   3) Picos: frena los golpes que siguen sobresaliendo. Techo: protege el pico maximo.
+//   4) Silencios suaves y S estilo splitS (tramos completos, fundidos cortos).
 //   Todo es ganancia: nunca hay compresion ni limitacion.
 #pragma once
 
@@ -19,10 +21,10 @@ namespace uvp
 {
 struct FrameFeature
 {
-    float rmsDb = -150.0f;   // dB RMS del bloque (sin +3 dB)
-    float peakDb = -150.0f;  // dBFS
-    float hfRatio = 0.0f;    // energia sobre 4.5 kHz / energia total
-    float zcr = 0.0f;        // cruces por cero por muestra
+    float rmsDb = -150.0f;    // dB RMS del bloque (sin +3 dB)
+    float peakDb = -150.0f;   // dBFS
+    float hfRatio = 0.0f;     // brillo: energia sobre 4 kHz / energia total
+    float flatness = 0.0f;    // ruido: planitud espectral entre 4 y 16 kHz (0 tonal .. 1 ruido)
 };
 
 struct VocalFeatures
@@ -32,29 +34,36 @@ struct VocalFeatures
     int64_t numSamples = 0;
     std::vector<FrameFeature> frames; // el bloque i cubre [i*hop, i*hop + 2*hop)
     float noiseFloorDb = -90.0f;
+    float autoBrightness = 0.35f;     // umbral de brillo calibrado solo con esta voz
     std::vector<float> noiseProfile;  // magnitud por banda (N = 1024) medida en los silencios
 };
 
 struct AnalysisSettings
 {
-    bool autoTarget = true;
-    float manualTargetDb = -10.5f;
-    float healthyMinDb = -12.0f, healthyMaxDb = -9.0f;
-    bool syllable = false;            // false = Frase, true = Silaba
-    float speed = 0.6f;               // 0..1
-    float smoothingMs = 45.0f;
-    float maxRangeDb = 12.0f;
+    // Nivel
+    float targetDb = -10.5f;          // objetivo (dB RMS) cuando AUTO GAIN esta apagado
+    bool autoGain = false;            // la salida queda al mismo nivel que la entrada
+    float outputDb = 0.0f;            // salida independiente (solo con AUTO GAIN)
+    float amount = 0.7f;              // 0..1 cuanto se emparejan las partes altas y bajas
+    float windowMs = 300.0f;          // ventana del emparejado (Velocidad)
+    float peaks = 0.5f;               // 0..1 cuanto se frenan los golpes
+    float smoothingMs = 40.0f;
+    float maxRangeDb = 18.0f;         // limite del emparejado (no de la ganancia de base)
     float peakCeilingDb = -1.0f;
 
+    // Silencios
     float attenuationDb = -10.0f;
     float fadeMs = 60.0f;
     float protectionMs = 80.0f;
     bool keepAmbience = true;
     bool hardCut = false;
 
+    // S (estilo splitS)
     float restGainDb = 0.0f;
-    float sGainDb = -4.5f;
-    float sensitivity = 0.65f;        // 0..1
+    float sGainDb = -6.0f;
+    float brightness = 0.0f;          // -1 (oscuro: detecta mas) .. +1 (brillante: detecta menos); 0 = calibrado
+    float tone = 0.45f;               // 0 tonal .. 1 ruido
+    float crossfadeMs = 5.0f;
 
     bool operator== (const AnalysisSettings& o) const noexcept;
     bool operator!= (const AnalysisSettings& o) const noexcept { return ! (*this == o); }
@@ -64,26 +73,29 @@ struct Phrase
 {
     int64_t start = 0, end = 0;  // en muestras de la fuente
     float levelDb = -150.0f;     // dB RMS de la frase (sin las S)
-    float gainDb = 0.0f;         // ajuste aplicado
-    bool isReference = false;
+    float gainDb = 0.0f;         // ajuste medio del emparejado
+    bool isReference = false;    // frase mas cercana al nivel tipico de la voz
 };
 
 struct GainPlan
 {
     double sampleRate = 48000.0;
     int hop = 240;
-    std::vector<float> gain;            // ganancia lineal por bloque (nivel + silencios + S)
-    std::vector<float> levelDb;         // solo la curva de nivel (para dibujarla)
+    std::vector<float> gain;            // ganancia lineal por bloque (todo junto)
+    std::vector<float> levelDb;         // curva de nivel (para dibujarla)
     std::vector<uint8_t> sibilant;      // 1 = bloque de S
     std::vector<Phrase> phrases;
 
-    float referenceDb = -150.0f;
+    float inputDb = -150.0f;            // nivel tipico de la voz que entra
+    float outputDb = -150.0f;           // nivel tipico que sale
+    float staticGainDb = 0.0f;          // ganancia de base
+    float referenceDb = -150.0f;        // (= inputDb, nombre usado por la interfaz)
     float targetDb = -10.5f;
     float noiseFloorDb = -90.0f;
+    float brightnessThreshold = 0.35f;  // umbral de S usado (para la marca Bright/Dark)
     bool referenceFound = false;
     int numSibilants = 0;
 
-    /** Ganancia lineal en una muestra de la fuente (interpolada entre bloques). */
     float gainAt (int64_t sample) const noexcept;
     bool isSibilantAt (int64_t sample) const noexcept;
 };
@@ -92,4 +104,9 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
                                const std::function<bool()>& shouldExit = {});
 
 GainPlan computePlan (const VocalFeatures& features, const AnalysisSettings& settings);
+
+/** Convierte el control Bright/Dark (-1..1) en el umbral de brillo a partir del calibrado. */
+float brightnessThresholdFor (float autoThreshold, float brightness) noexcept;
+/** Convierte Tone/Noise (0..1) en el umbral de planitud espectral. */
+float flatnessThresholdFor (float tone) noexcept;
 } // namespace uvp

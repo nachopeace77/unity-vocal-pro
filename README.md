@@ -8,15 +8,17 @@ para que entre igual a cualquier compresor que pongas después.
 > Estado: motor de audio + interfaz premium 3D listos. Falta la prueba en DAW real (Fender Studio Pro, Windows).
 > Mac se compila a mano cuando Windows este probado al 100% (Actions -> Build -> Run workflow -> "mac").
 
+<img src="docs/icono.png" width="140" align="right">
+
 ![Unity Vocal Pro](docs/interfaz.png)
 
 ## Qué hace
 
 | Sección | Qué hace |
 |---|---|
-| **Nivel** | Busca sola una frase "sana" entre **−12 y −9 dB RMS** (medición estilo bx_meter, sin +3 dB) y lleva todas las frases a ese nivel: baja las altas y sube las bajas, **solo si confirma que es voz**. Modo **Frase** o **Sílaba**. Techo de picos que reduce la subida (no limita). |
+| **Nivel** | Dos pasos, solo ganancia: **ganancia de base** (lleva la voz al Objetivo, o la deja igual con **AUTO GAIN** + Salida) y **emparejado continuo** (ventanas cortas bajan los gritos y suben lo débil: Cantidad, Velocidad, Picos). Techo de picos que solo baja la ganancia. Medición RMS estilo bx_meter (sin +3 dB). |
 | **Silencios y ruido** | Baja los silencios unos dB (por defecto −10) con fundidos largos y margen de protección, sin cortes duros. **Limpieza de sala** tipo NS con la huella del ruido aprendida en los silencios. |
-| **Sibilancias** | Solo volumen: un fader para las **S** y otro para el **Resto**, más **Escuchar S**. |
+| **Sibilancias** | Estilo splitS: detección por brillo **calibrada sola** con cada voz (Bright/Dark para ajustar), Tone/Noise, Crossfade. Faders **Resto** y **S** (hasta −60 dB) con botón **S** (solo) debajo de cada uno. |
 
 ## Modos
 

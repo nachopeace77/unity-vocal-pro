@@ -58,6 +58,8 @@ public:
     {
         std::atomic<int> state { 0 };          // ver StatusState
         std::atomic<float> referenceDb { -150.0f }, targetDb { -10.5f }, noiseFloorDb { -90.0f };
+        std::atomic<float> inputDb { -150.0f }, outputDb { -150.0f };   // nivel tipico que entra / que sale
+        std::atomic<float> brightnessThreshold { 0.35f }, autoBrightness { 0.35f };
         std::atomic<int> phrases { 0 }, sibilants { 0 }, latencySamples { 0 };
         std::atomic<bool> referenceFound { false }, araBound { false };
     } status;
@@ -75,7 +77,7 @@ public:
         std::vector<uint8_t> sibilant;  // columna con S
         std::vector<uint8_t> voiced;    // columna dentro de una frase
         std::vector<DisplayPhrase> phrases;
-        float targetDb = -10.5f, referenceDb = -150.0f;
+        float targetDb = -10.5f, referenceDb = -150.0f, inputDb = -150.0f, outputDb = -150.0f;
         bool referenceFound = false;
     };
     std::shared_ptr<const DisplayData> getDisplayData() const;
@@ -117,11 +119,12 @@ private:
     // punteros rapidos a los parametros
     std::atomic<float>* pMode = nullptr; std::atomic<float>* pLatency = nullptr; std::atomic<float>* pBypass = nullptr;
     std::atomic<float>* pCapture = nullptr;
-    std::atomic<float>* pAuto = nullptr; std::atomic<float>* pTarget = nullptr; std::atomic<float>* pHMin = nullptr; std::atomic<float>* pHMax = nullptr;
-    std::atomic<float>* pRes = nullptr; std::atomic<float>* pSpeed = nullptr; std::atomic<float>* pSmooth = nullptr; std::atomic<float>* pRange = nullptr;
+    std::atomic<float>* pAutoGain = nullptr; std::atomic<float>* pTarget = nullptr; std::atomic<float>* pOutput = nullptr; std::atomic<float>* pAmount = nullptr;
+    std::atomic<float>* pPeaks = nullptr; std::atomic<float>* pSpeed = nullptr; std::atomic<float>* pSmooth = nullptr; std::atomic<float>* pRange = nullptr;
+    std::atomic<float>* pBright = nullptr; std::atomic<float>* pTone = nullptr; std::atomic<float>* pCross = nullptr; std::atomic<float>* pListenRest = nullptr;
     std::atomic<float>* pCeiling = nullptr; std::atomic<float>* pAtten = nullptr; std::atomic<float>* pFade = nullptr; std::atomic<float>* pProtect = nullptr;
     std::atomic<float>* pAmbience = nullptr; std::atomic<float>* pHardCut = nullptr; std::atomic<float>* pCleanOn = nullptr; std::atomic<float>* pClean = nullptr;
-    std::atomic<float>* pRest = nullptr; std::atomic<float>* pS = nullptr; std::atomic<float>* pSens = nullptr; std::atomic<float>* pListen = nullptr;
+    std::atomic<float>* pRest = nullptr; std::atomic<float>* pS = nullptr; std::atomic<float>* pListen = nullptr;
 
     double currentSampleRate = 48000.0;
     int currentBlockSize = 512;

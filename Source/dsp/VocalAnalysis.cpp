@@ -12,21 +12,30 @@ namespace uvp
 bool AnalysisSettings::operator== (const AnalysisSettings& o) const noexcept
 {
     auto same = [] (float a, float b) { return std::abs (a - b) < 1.0e-6f; };
-    return autoTarget == o.autoTarget && same (manualTargetDb, o.manualTargetDb)
-        && same (healthyMinDb, o.healthyMinDb) && same (healthyMaxDb, o.healthyMaxDb)
-        && syllable == o.syllable && same (speed, o.speed) && same (smoothingMs, o.smoothingMs)
-        && same (maxRangeDb, o.maxRangeDb) && same (peakCeilingDb, o.peakCeilingDb)
+    return same (targetDb, o.targetDb) && autoGain == o.autoGain && same (outputDb, o.outputDb)
+        && same (amount, o.amount) && same (windowMs, o.windowMs) && same (peaks, o.peaks)
+        && same (smoothingMs, o.smoothingMs) && same (maxRangeDb, o.maxRangeDb) && same (peakCeilingDb, o.peakCeilingDb)
         && same (attenuationDb, o.attenuationDb) && same (fadeMs, o.fadeMs) && same (protectionMs, o.protectionMs)
         && keepAmbience == o.keepAmbience && hardCut == o.hardCut
-        && same (restGainDb, o.restGainDb) && same (sGainDb, o.sGainDb) && same (sensitivity, o.sensitivity);
+        && same (restGainDb, o.restGainDb) && same (sGainDb, o.sGainDb) && same (brightness, o.brightness)
+        && same (tone, o.tone) && same (crossfadeMs, o.crossfadeMs);
+}
+
+float brightnessThresholdFor (float autoThreshold, float brightness) noexcept
+{
+    return juce::jlimit (0.02f, 0.95f, autoThreshold * std::pow (10.0f, 0.6f * juce::jlimit (-1.0f, 1.0f, brightness)));
+}
+
+float flatnessThresholdFor (float tone) noexcept
+{
+    return 0.05f + 0.35f * juce::jlimit (0.0f, 1.0f, tone);
 }
 
 //==============================================================================
 float GainPlan::gainAt (int64_t sample) const noexcept
 {
     if (gain.empty()) return 1.0f;
-    // el centro del bloque i esta en i*hop + hop
-    const double x = (double) (sample - hop) / (double) hop;
+    const double x = (double) (sample - hop) / (double) hop;   // centro del bloque i = i*hop + hop
     if (x <= 0.0) return gain.front();
     const auto i0 = (size_t) x;
     if (i0 + 1 >= gain.size()) return gain.back();
@@ -49,20 +58,25 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
     f.sampleRate = sampleRate;
     f.numSamples = numSamples;
     f.hop = std::max (16, (int) std::lround (sampleRate * 0.005));
-    const int hop = f.hop, win = 2 * hop;
+    const int hop = f.hop, win = 2 * hop;   // ventana de 10 ms, como splitS
 
     if (numSamples <= 0 || mono == nullptr)
         return f;
 
-    // energia de agudos (S) con un paso alto a 4.5 kHz sobre toda la senal
-    HighPass hp;
-    hp.prepare (sampleRate, std::min (4500.0, sampleRate * 0.45));
-    std::vector<float> hiEnergyPerHop ((size_t) (numSamples / hop + 2), 0.0f);
-    for (int64_t i = 0; i < numSamples; ++i)
-    {
-        const double y = hp.process (mono[i]);
-        hiEnergyPerHop[(size_t) (i / hop)] += (float) (y * y);
-    }
+    int order = 4;
+    while ((1 << order) < win) ++order;
+    const int fftN = 1 << order;
+    juce::dsp::FFT fft (order);
+    std::vector<float> hann ((size_t) win), buf ((size_t) fftN * 2);
+    for (int i = 0; i < win; ++i) hann[(size_t) i] = 0.5f - 0.5f * std::cos (2.0f * 3.14159265f * (float) i / (float) (win - 1));
+    double hannPow = 0.0;
+    for (auto w : hann) hannPow += (double) w * w;
+    hannPow /= win;
+
+    const double binHz = sampleRate / fftN;
+    const int kLo = std::max (1, (int) std::lround (80.0 / binHz));
+    const int kHi = (int) std::lround (4000.0 / binHz);
+    const int kTop = std::min (fftN / 2, (int) std::lround (16000.0 / binHz));
 
     const auto numFrames = (size_t) std::max<int64_t> (1, (numSamples + hop - 1) / hop);
     f.frames.resize (numFrames);
@@ -73,26 +87,36 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
             return {};
 
         const int64_t start = (int64_t) fr * hop;
-        const int64_t end = std::min<int64_t> (start + win, numSamples);
-        const int len = (int) std::max<int64_t> (1, end - start);
+        const int len = (int) std::min<int64_t> (win, numSamples - start);
 
-        double e = 0.0; float pk = 0.0f; int zc = 0;
-        for (int64_t i = start; i < end; ++i)
+        double e = 0.0; float pk = 0.0f;
+        std::fill (buf.begin(), buf.end(), 0.0f);
+        for (int i = 0; i < len; ++i)
         {
-            const float x = mono[i];
+            const float x = mono[start + i];
             e += (double) x * x;
             pk = std::max (pk, std::abs (x));
-            if (i > start && ((x >= 0.0f) != (mono[i - 1] >= 0.0f))) ++zc;
+            buf[(size_t) i] = x * hann[(size_t) i];
         }
-        double eh = hiEnergyPerHop[fr];
-        if (fr + 1 < hiEnergyPerHop.size()) eh += hiEnergyPerHop[fr + 1];
+        fft.performRealOnlyForwardTransform (buf.data(), true);
+
+        double tot = 0.0, hi = 0.0, logSum = 0.0, linSum = 0.0; int nb = 0;
+        for (int k = kLo; k <= fftN / 2; ++k)
+        {
+            const double re = buf[(size_t) (2 * k)], im = buf[(size_t) (2 * k + 1)];
+            const double p = re * re + im * im + 1.0e-20;
+            tot += p;
+            if (k >= kHi) hi += p;
+            if (k >= kHi && k <= kTop) { logSum += std::log (p); linSum += p; ++nb; }
+        }
 
         auto& ff = f.frames[fr];
-        ff.rmsDb = powerToDb (e / len);
+        ff.rmsDb = powerToDb (e / std::max (1, len));
         ff.peakDb = gainToDb (pk);
-        ff.hfRatio = e > 1.0e-12 ? (float) std::min (1.0, eh / e) : 0.0f;
-        ff.zcr = (float) zc / (float) len;
+        ff.hfRatio = (float) (hi / tot);
+        ff.flatness = nb > 0 ? (float) (std::exp (logSum / nb) / (linSum / nb)) : 0.0f;
     }
+    juce::ignoreUnused (hannPow);
 
     // piso de ruido: percentil 10 de los bloques con senal, y nunca mas de 20 dB bajo la mediana
     std::vector<float> levels;
@@ -108,6 +132,39 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
         f.noiseFloorDb = std::min (p10[p10.size() / 10], med[med.size() / 2] - 20.0f);
     }
 
+    // ---- calibracion automatica de las S (como splitS): el brillo de la voz y el de las S
+    // forman dos grupos; el umbral es el valle entre ambos
+    {
+        std::vector<float> v;
+        for (auto& ff : f.frames)
+            if (ff.rmsDb > f.noiseFloorDb + 10.0f && ff.rmsDb > -70.0f)
+                v.push_back (std::log10 (ff.hfRatio + 1.0e-6f));
+        if (v.size() > 400)
+        {
+            std::sort (v.begin(), v.end());
+            const float lo = v[v.size() / 2], hiV = v[(size_t) ((double) (v.size() - 1) * 0.997)];
+            const int bins = 60;
+            std::vector<float> h ((size_t) bins, 0.0f);
+            if (hiV > lo + 0.2f)
+            {
+                for (auto x : v)
+                    if (x >= lo && x <= hiV)
+                        h[(size_t) std::min (bins - 1, (int) ((x - lo) / (hiV - lo) * bins))] += 1.0f;
+                std::vector<float> hs ((size_t) bins, 0.0f);
+                for (int i = 0; i < bins; ++i)
+                {
+                    float s = 0; int c = 0;
+                    for (int j = std::max (0, i - 2); j <= std::min (bins - 1, i + 2); ++j) { s += h[(size_t) j]; ++c; }
+                    hs[(size_t) i] = s / (float) c;
+                }
+                int best = 10;
+                for (int i = 10; i < bins - 5; ++i) if (hs[(size_t) i] < hs[(size_t) best]) best = i;
+                const float centre = lo + (hiV - lo) * ((float) best + 0.5f) / bins;
+                f.autoBrightness = juce::jlimit (0.08f, 0.7f, std::pow (10.0f, centre));
+            }
+        }
+    }
+
     // huella del ruido: promedio espectral de los bloques mas silenciosos (sin silencio digital)
     const int profileSize = 1 << NoiseReducer::kProfileOrder;
     std::vector<size_t> quiet;
@@ -121,14 +178,14 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
 
     if (! quiet.empty())
     {
-        juce::dsp::FFT fft (NoiseReducer::kProfileOrder);
+        juce::dsp::FFT pfft (NoiseReducer::kProfileOrder);
         std::vector<float> mag, scratch, acc ((size_t) profileSize / 2 + 1, 0.0f);
         const size_t maxFrames = 300;
         const size_t step = std::max<size_t> (1, quiet.size() / maxFrames);
         int count = 0;
         for (size_t q = 0; q < quiet.size(); q += step)
         {
-            NoiseReducer::computeProfileFrame (mono + (int64_t) quiet[q] * hop, mag, fft, scratch);
+            NoiseReducer::computeProfileFrame (mono + (int64_t) quiet[q] * hop, mag, pfft, scratch);
             for (size_t k = 0; k < acc.size(); ++k) acc[k] += mag[k];
             ++count;
         }
@@ -142,8 +199,6 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
 //==============================================================================
 namespace
 {
-    // suavizado de un polo hacia adelante y hacia atras (sin desfase: los cambios
-    // empiezan un poco antes de cada frase, algo que solo se puede hacer offline)
     void zeroPhaseSmooth (std::vector<float>& v, float alpha)
     {
         if (v.empty() || alpha >= 1.0f) return;
@@ -153,32 +208,74 @@ namespace
         for (auto it = v.rbegin(); it != v.rend(); ++it) { s += alpha * (*it - s); *it = s; }
     }
 
+    std::vector<double> prefixSum (const std::vector<double>& v)
+    {
+        std::vector<double> p (v.size() + 1, 0.0);
+        for (size_t i = 0; i < v.size(); ++i) p[i + 1] = p[i] + v[i];
+        return p;
+    }
+
     void boxSmooth (std::vector<float>& v, int width)
     {
         if (width <= 1 || v.size() < 2) return;
-        std::vector<float> out (v.size());
+        std::vector<double> d (v.begin(), v.end());
+        const auto p = prefixSum (d);
         const int half = width / 2;
-        std::vector<double> prefix (v.size() + 1, 0.0);
-        for (size_t i = 0; i < v.size(); ++i) prefix[i + 1] = prefix[i] + v[i];
         for (size_t i = 0; i < v.size(); ++i)
         {
             const auto a = (size_t) std::max<long> (0, (long) i - half);
             const auto b = std::min (v.size(), i + (size_t) half + 1);
-            out[i] = (float) ((prefix[b] - prefix[a]) / (double) (b - a));
+            v[i] = (float) ((p[b] - p[a]) / (double) (b - a));
         }
-        v.swap (out);
     }
 
-    float onePoleAlpha (float hopMs, float tauMs)
+    /** Nivel (dB) de los bloques marcados en una ventana centrada de w bloques. */
+    std::vector<float> windowedLevel (const std::vector<double>& power, const std::vector<uint8_t>& mask, int w)
     {
-        return tauMs <= 0.0f ? 1.0f : 1.0f - std::exp (-hopMs / tauMs);
+        const size_t n = power.size();
+        std::vector<double> pw (n), m (n);
+        for (size_t i = 0; i < n; ++i) { pw[i] = mask[i] ? power[i] : 0.0; m[i] = mask[i] ? 1.0 : 0.0; }
+        const auto pp = prefixSum (pw), pm = prefixSum (m);
+        const int half = std::max (1, w / 2);
+        std::vector<float> out (n, -150.0f);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const auto a = (size_t) std::max<long> (0, (long) i - half);
+            const auto b = std::min (n, i + (size_t) half + 1);
+            const double cnt = pm[b] - pm[a];
+            if (cnt > 0.5) out[i] = powerToDb ((pp[b] - pp[a]) / cnt);
+        }
+        return out;
     }
 
-    float median (std::vector<float> v)
+    float onePoleAlpha (float hopMs, float tauMs) { return tauMs <= 0.0f ? 1.0f : 1.0f - std::exp (-hopMs / tauMs); }
+
+    void fillShortGaps (std::vector<uint8_t>& mask, int maxGap)
     {
-        if (v.empty()) return -150.0f;
-        std::nth_element (v.begin(), v.begin() + (long) (v.size() / 2), v.end());
-        return v[v.size() / 2];
+        const size_t n = mask.size();
+        for (size_t i = 0; i < n;)
+        {
+            if (mask[i]) { ++i; continue; }
+            size_t j = i;
+            while (j < n && ! mask[j]) ++j;
+            if (i > 0 && j < n && (int) (j - i) <= maxGap)
+                std::fill (mask.begin() + (long) i, mask.begin() + (long) j, (uint8_t) 1);
+            i = j;
+        }
+    }
+
+    void removeShortRuns (std::vector<uint8_t>& mask, int minRun)
+    {
+        const size_t n = mask.size();
+        for (size_t i = 0; i < n;)
+        {
+            if (! mask[i]) { ++i; continue; }
+            size_t j = i;
+            while (j < n && mask[j]) ++j;
+            if ((int) (j - i) < minRun)
+                std::fill (mask.begin() + (long) i, mask.begin() + (long) j, (uint8_t) 0);
+            i = j;
+        }
     }
 }
 
@@ -188,6 +285,7 @@ GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
     plan.sampleRate = f.sampleRate;
     plan.hop = f.hop;
     plan.noiseFloorDb = f.noiseFloorDb;
+    plan.targetDb = s.targetDb;
 
     const size_t n = f.frames.size();
     if (n == 0) return plan;
@@ -195,136 +293,105 @@ GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
     const float hopMs = (float) (1000.0 * f.hop / f.sampleRate);
     auto msToFrames = [hopMs] (float ms) { return std::max (0, (int) std::lround (ms / hopMs)); };
 
-    // 1) S: muchos agudos y muchos cruces por cero
-    const float hfThr  = 0.60f - 0.35f * s.sensitivity;
-    const float zcrThr = 0.28f - 0.12f * s.sensitivity;
+    // ---- 1) S estilo splitS: brillo (calibrado solo) + ruido + nivel
+    const float bThr = brightnessThresholdFor (f.autoBrightness, s.brightness);
+    const float fThr = flatnessThresholdFor (s.tone);
+    plan.brightnessThreshold = bThr;
     std::vector<uint8_t> sib (n, 0), voice (n, 0);
+    const float voiceThr = std::max (f.noiseFloorDb + 10.0f, -65.0f);
     for (size_t i = 0; i < n; ++i)
     {
         const auto& ff = f.frames[i];
-        const bool audible = ff.rmsDb > f.noiseFloorDb + 6.0f && ff.rmsDb > -70.0f;
-        sib[i] = (audible && ff.hfRatio > hfThr && ff.zcr > zcrThr) ? 1 : 0;
-        // 2) voz: bien por encima del ruido de la sala (o una S, que tambien es voz)
-        voice[i] = ((ff.rmsDb > f.noiseFloorDb + 8.0f && ff.rmsDb > -65.0f) || sib[i]) ? 1 : 0;
+        sib[i] = (ff.rmsDb > f.noiseFloorDb + 6.0f && ff.rmsDb > -86.0f
+                  && ff.hfRatio > bThr && ff.flatness > fThr) ? 1 : 0;
+    }
+    fillShortGaps (sib, msToFrames (20.0f));
+    removeShortRuns (sib, std::max (2, msToFrames (10.0f)));
+
+    // ---- 2) voz confirmada (lo que esta por encima del ruido de la sala, o una S)
+    for (size_t i = 0; i < n; ++i)
+        voice[i] = (f.frames[i].rmsDb > voiceThr || sib[i]) ? 1 : 0;
+    fillShortGaps (voice, msToFrames (150.0f));
+    removeShortRuns (voice, msToFrames (60.0f));
+
+    std::vector<uint8_t> tonal (n, 0);   // voz sin S: la que decide el nivel
+    std::vector<double> power (n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        tonal[i] = (voice[i] && ! sib[i] && f.frames[i].rmsDb > voiceThr) ? 1 : 0;
+        power[i] = std::pow (10.0, f.frames[i].rmsDb / 10.0);
     }
 
-    // une huecos cortos dentro de la voz (respiraciones cortas, consonantes)
-    const int gapFill = msToFrames (s.syllable ? 60.0f : 250.0f);
-    for (size_t i = 0; i < n;)
+    // ---- 3) nivel tipico de la voz y ganancia de base
+    const auto L  = windowedLevel (power, tonal, std::max (2, msToFrames (s.windowMs)));
+    const auto Lf = windowedLevel (power, tonal, std::max (2, msToFrames (30.0f)));
+    std::vector<float> vl;
+    for (size_t i = 0; i < n; ++i) if (tonal[i] && L[i] > -149.0f) vl.push_back (L[i]);
+    if (vl.empty())
     {
-        if (voice[i]) { ++i; continue; }
-        size_t j = i;
-        while (j < n && ! voice[j]) ++j;
-        if (i > 0 && j < n && (int) (j - i) <= gapFill)
-            std::fill (voice.begin() + (long) i, voice.begin() + (long) j, (uint8_t) 1);
-        i = j;
+        plan.gain.assign (n, 1.0f);
+        plan.levelDb.assign (n, 0.0f);
+        plan.sibilant = std::move (sib);
+        return plan;
     }
-    // descarta "voz" demasiado corta (clics, golpes): no se sube nada que no sea voz confirmada
-    const int minVoice = msToFrames (100.0f);
-    for (size_t i = 0; i < n;)
-    {
-        if (! voice[i]) { ++i; continue; }
-        size_t j = i;
-        while (j < n && voice[j]) ++j;
-        if ((int) (j - i) < minVoice)
-            std::fill (voice.begin() + (long) i, voice.begin() + (long) j, (uint8_t) 0);
-        i = j;
-    }
+    std::nth_element (vl.begin(), vl.begin() + (long) (vl.size() / 2), vl.end());
+    const float ref = vl[vl.size() / 2];
+    const float staticDb = s.autoGain ? 0.0f : juce::jlimit (-40.0f, 40.0f, s.targetDb - ref);
+    const float outDb = s.autoGain ? s.outputDb : 0.0f;
+    plan.inputDb = plan.referenceDb = ref;
+    plan.staticGainDb = staticDb;
+    plan.outputDb = ref + staticDb + outDb;
+    plan.referenceFound = true;
 
-    // 3) frases (o trozos de ~150 ms en modo Silaba)
-    struct Seg { size_t a, b; float level, peak, gain; };
-    std::vector<Seg> segs;
-    const size_t chunk = (size_t) std::max (1, msToFrames (150.0f));
-    for (size_t i = 0; i < n;)
+    // ---- 4) emparejado continuo + freno de golpes
+    std::vector<float> dyn (n, 0.0f);
+    float hold = 0.0f;
+    for (size_t i = 0; i < n; ++i)
     {
-        if (! voice[i]) { ++i; continue; }
-        size_t j = i;
-        while (j < n && voice[j]) ++j;
-        if (! s.syllable)
-            segs.push_back ({ i, j, 0, 0, 0 });
-        else
-            for (size_t a = i; a < j; a += chunk)
+        if (tonal[i] && L[i] > -149.0f)
+        {
+            float d = juce::jlimit (-s.maxRangeDb, s.maxRangeDb, s.amount * (ref - L[i]));
+            if (Lf[i] > -149.0f)
             {
-                size_t b = std::min (j, a + chunk);
-                if (j - b < chunk / 2) b = j; // el ultimo trozo corto se une al anterior
-                segs.push_back ({ a, b, 0, 0, 0 });
-                if (b == j) break;
+                const float over = std::max (0.0f, (Lf[i] + d) - (ref + 4.0f));
+                d -= s.peaks * over;
             }
-        i = j;
-    }
-
-    for (auto& sg : segs)
-    {
-        double p = 0.0; int cnt = 0;
-        std::vector<float> peaks;
-        for (size_t i = sg.a; i < sg.b; ++i)
-        {
-            peaks.push_back (f.frames[i].peakDb);
-            if (sib[i]) continue; // el nivel de la frase no lo deciden las S
-            p += std::pow (10.0, f.frames[i].rmsDb / 10.0);
-            ++cnt;
+            dyn[i] = juce::jlimit (-s.maxRangeDb, s.maxRangeDb, d);
+            hold = dyn[i];
         }
-        if (cnt == 0)
-            for (size_t i = sg.a; i < sg.b; ++i) { p += std::pow (10.0, f.frames[i].rmsDb / 10.0); ++cnt; }
-        sg.level = powerToDb (p / std::max (1, cnt));
-        // pico "robusto" (percentil 98): un solo golpe aislado no frena la subida de toda la frase
-        std::sort (peaks.begin(), peaks.end());
-        sg.peak = peaks.empty() ? -150.0f : peaks[(size_t) ((peaks.size() - 1) * 0.98)];
+        else if (voice[i])
+            dyn[i] = hold;   // S y consonantes siguen a la voz que las rodea
+        else
+            dyn[i] = 0.0f;   // silencio: solo la ganancia de base
     }
 
-    // 4) referencia sana: las frases que ya estan entre -12 y -9 dB RMS
-    std::vector<float> healthy, all;
-    for (auto& sg : segs)
-    {
-        all.push_back (sg.level);
-        if (sg.level >= s.healthyMinDb && sg.level <= s.healthyMaxDb) healthy.push_back (sg.level);
-    }
-    plan.referenceFound = ! healthy.empty();
-    if (plan.referenceFound)            plan.referenceDb = median (healthy);
-    else if (! all.empty())             plan.referenceDb = juce::jlimit (s.healthyMinDb, s.healthyMaxDb, median (all));
-    else                                plan.referenceDb = 0.5f * (s.healthyMinDb + s.healthyMaxDb);
+    std::vector<float> levelDb (n);
+    for (size_t i = 0; i < n; ++i) levelDb[i] = staticDb + dyn[i] + outDb;
+    zeroPhaseSmooth (levelDb, onePoleAlpha (hopMs, std::max (5.0f, s.smoothingMs)));
 
-    plan.targetDb = s.autoTarget ? plan.referenceDb : s.manualTargetDb;
+    // ---- 5) S: Resto / S con fundidos cortos (crossfade)
+    std::vector<float> sibDb (n);
+    for (size_t i = 0; i < n; ++i) sibDb[i] = sib[i] ? s.sGainDb : s.restGainDb;
+    boxSmooth (sibDb, std::max (1, msToFrames (s.crossfadeMs)) + 1);
 
-    // 5) ganancia por frase: baja lo alto, sube lo bajo (solo voz confirmada)
-    int refIndex = -1; float bestDist = 1.0e9f;
-    for (size_t k = 0; k < segs.size(); ++k)
+    // ---- 6) techo de picos: solo baja la ganancia donde el pico pasaria del techo
     {
-        auto& sg = segs[k];
-        float g = juce::jlimit (-s.maxRangeDb, s.maxRangeDb, plan.targetDb - sg.level);
-        if (g > 0.0f && sg.peak + g > s.peakCeilingDb)   // techo de picos: sube menos, no limita
-            g = std::max (0.0f, s.peakCeilingDb - sg.peak);
-        sg.gain = g;
-        const float d = std::abs (sg.level - plan.referenceDb);
-        if (plan.referenceFound && d < bestDist) { bestDist = d; refIndex = (int) k; }
-    }
-
-    for (size_t k = 0; k < segs.size(); ++k)
-    {
-        Phrase ph;
-        ph.start = (int64_t) segs[k].a * f.hop;
-        ph.end = std::min<int64_t> ((int64_t) segs[k].b * f.hop + f.hop, f.numSamples);
-        ph.levelDb = segs[k].level;
-        ph.gainDb = segs[k].gain;
-        ph.isReference = (int) k == refIndex;
-        plan.phrases.push_back (ph);
-    }
-
-    // curva de nivel: la ganancia de cada frase se mantiene entre frases (sin saltos de ambiente)
-    std::vector<float> levelDb (n, 0.0f);
-    {
-        float hold = segs.empty() ? 0.0f : segs.front().gain;
-        size_t k = 0;
+        std::vector<float> red (n, 0.0f);
         for (size_t i = 0; i < n; ++i)
-        {
-            while (k < segs.size() && i >= segs[k].b) { hold = segs[k].gain; ++k; }
-            levelDb[i] = (k < segs.size() && i >= segs[k].a) ? segs[k].gain : hold;
-        }
+            red[i] = std::min (0.0f, s.peakCeilingDb - (f.frames[i].peakDb + levelDb[i] + sibDb[i]));
+        std::vector<float> wide (red);
+        const int r = 3;
+        for (size_t i = 0; i < n; ++i)
+            for (int k = -r; k <= r; ++k)
+            {
+                const long j = (long) i + k;
+                if (j >= 0 && j < (long) n) wide[i] = std::min (wide[i], red[(size_t) j]);
+            }
+        zeroPhaseSmooth (wide, onePoleAlpha (hopMs, 8.0f));
+        for (size_t i = 0; i < n; ++i) levelDb[i] += std::min (wide[i], red[i]);
     }
-    const float tau = s.smoothingMs * (1.6f - s.speed);
-    zeroPhaseSmooth (levelDb, onePoleAlpha (hopMs, tau));
 
-    // 6) silencios suaves: nunca a cero salvo "Corte total"; con margen de proteccion
+    // ---- 7) silencios suaves (nunca a cero salvo "Corte total"), con proteccion
     std::vector<uint8_t> protectedVoice (voice);
     const int protect = msToFrames (s.protectionMs);
     for (size_t i = 0; i < n; ++i)
@@ -334,34 +401,46 @@ GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
             const size_t b = std::min (n, i + (size_t) protect + 1);
             for (size_t j = a; j < b; ++j) protectedVoice[j] = 1;
         }
-
     float silenceDb = s.attenuationDb;
     if (s.hardCut) silenceDb = s.keepAmbience ? -30.0f : -100.0f;
-
     std::vector<float> gateLin (n);
-    for (size_t i = 0; i < n; ++i)
-        gateLin[i] = protectedVoice[i] ? 1.0f : dbToGain (silenceDb);
+    for (size_t i = 0; i < n; ++i) gateLin[i] = protectedVoice[i] ? 1.0f : dbToGain (silenceDb);
     const int fadeFrames = std::max (1, msToFrames (s.fadeMs));
-    boxSmooth (gateLin, fadeFrames);   // dos pasadas = fundido triangular, sin cortes
+    boxSmooth (gateLin, fadeFrames);
     boxSmooth (gateLin, fadeFrames);
 
-    // 7) S: solo volumen (Resto vs S), con rampas cortas
-    std::vector<float> sibDb (n);
-    for (size_t i = 0; i < n; ++i) sibDb[i] = sib[i] ? s.sGainDb : s.restGainDb;
-    zeroPhaseSmooth (sibDb, onePoleAlpha (hopMs, 4.0f));
-
-    // en los silencios nunca se sube el ruido: ahi solo cuenta la atenuacion
-    const float gSil = dbToGain (silenceDb);
     plan.gain.resize (n);
     for (size_t i = 0; i < n; ++i)
-    {
-        const float open = gSil < 1.0f ? juce::jlimit (0.0f, 1.0f, (gateLin[i] - gSil) / (1.0f - gSil))
-                                       : (protectedVoice[i] ? 1.0f : 0.0f);
-        const float lvl = open * levelDb[i] + (1.0f - open) * std::min (levelDb[i], 0.0f);
-        plan.gain[i] = dbToGain (lvl + sibDb[i]) * gateLin[i];
-    }
+        plan.gain[i] = dbToGain (levelDb[i] + sibDb[i]) * gateLin[i];
 
-    plan.levelDb = levelDb;
+    // ---- frases (para la pantalla)
+    int refIndex = -1; float bestDist = 1.0e9f;
+    for (size_t i = 0; i < n;)
+    {
+        if (! voice[i]) { ++i; continue; }
+        size_t j = i;
+        while (j < n && voice[j]) ++j;
+        double p = 0.0, g = 0.0; int c = 0;
+        for (size_t k = i; k < j; ++k) if (tonal[k]) { p += power[k]; g += dyn[k]; ++c; }
+        if (c > 0)
+        {
+            Phrase ph;
+            ph.start = (int64_t) i * f.hop;
+            ph.end = std::min<int64_t> ((int64_t) j * f.hop + f.hop, f.numSamples);
+            ph.levelDb = powerToDb (p / c);
+            ph.gainDb = (float) (g / c);
+            const float dist = std::abs (ph.levelDb - ref);
+            if ((j - i) * hopMs > 300.0f && dist < bestDist) { bestDist = dist; refIndex = (int) plan.phrases.size(); }
+            plan.phrases.push_back (ph);
+        }
+        i = j;
+    }
+    if (refIndex >= 0) plan.phrases[(size_t) refIndex].isReference = true;
+
+    // curva de nivel para dibujar: solo el emparejado (la ganancia de base se ve en el medidor)
+    plan.levelDb.resize (n);
+    for (size_t i = 0; i < n; ++i) plan.levelDb[i] = levelDb[i] - staticDb - outDb;
+
     plan.sibilant = std::move (sib);
     for (size_t i = 0; i < n; ++i)
         if (plan.sibilant[i] && (i == 0 || ! plan.sibilant[i - 1])) ++plan.numSibilants;

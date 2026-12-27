@@ -88,12 +88,36 @@ def wordmark(im, cx, y, px, stacked=False):
     tr = 0.1
     if stacked:
         text(d, (cx, y), "UNITY", fb, TEXT, tr, "c")
-        text(d, (cx, y + px * 1.05), "VOCAL PRO", fr, MINT, tr, "c")
+        badge(im, cx, y + px * 1.75, px * 5.6, px * 1.25, px=px * 0.62)
         return
     w1 = text_w(d, "UNITY", fb, tr); w2 = text_w(d, "VOCAL PRO", fr, tr)
     x = cx - (w1 + w2 + tr * px * 0.6) / 2
     text(d, (x, y), "UNITY", fb, TEXT, tr)
     text(d, (x + w1 + tr * px * 0.6, y), "VOCAL PRO", fr, MINT, tr)
+
+def badge(im, cx, cy, w, h, label="VOCAL PRO", px=None):
+    """Franja con borde degradado azul -> menta y texto blanco (como el icono de UnityLink Studio)."""
+    S = 4
+    W, H = im.size
+    x0, y0 = cx - w / 2, cy - h / 2
+    rad = h * 0.28
+    stroke = max(2, h * 0.075)
+    inner = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(inner).rounded_rectangle([x0, y0, x0 + w, y0 + h], radius=rad, fill=255)
+    dark = Image.new("RGB", (W, H), (11, 16, 22))
+    im.paste(dark, (0, 0), inner)
+    ring = Image.new("L", (W * S, H * S), 0)
+    ImageDraw.Draw(ring).rounded_rectangle([x0 * S, y0 * S, (x0 + w) * S, (y0 + h) * S], radius=rad * S, outline=255, width=int(stroke * S))
+    ring = ring.resize((W, H), Image.LANCZOS)
+    g = ring.filter(ImageFilter.GaussianBlur(stroke * 1.5)).point(lambda v: int(v * 0.5))
+    draw_gradient_mask(im, g, x0, x0 + w, [(0, BLUE), (1, MINT)])
+    draw_gradient_mask(im, ring, x0, x0 + w, [(0, BLUE), (1, MINT)])
+    d = ImageDraw.Draw(im)
+    px = px or h * 0.5
+    f = font("Barlow-SemiBold.ttf", px)
+    tw = text_w(d, label, f, 0.18)
+    asc, desc = f.getmetrics()
+    text(d, (cx, cy - (asc + desc) / 2 + desc * 0.15), label, f, TEXT, 0.18, "c")
 
 def rule(im, cx, y, w):
     m = Image.new("L", im.size, 0)
@@ -121,10 +145,10 @@ def wizard(scale):
     u = scale * S
     glow(im, W * S / 2, 66 * u, 70 * u, MINT, 34)
     glow(im, W * S * 0.2, 300 * u, 60 * u, BLUE, 22)
-    wave(im, 46 * u, 50 * u, 72 * u)
-    wordmark(im, W * S / 2, 80 * u, 22 * u, stacked=True)
+    wave(im, 46 * u, 48 * u, 72 * u)
+    wordmark(im, W * S / 2, 76 * u, 22 * u, stacked=True)
     d = ImageDraw.Draw(im)
-    rule(im, W * S / 2, 136 * u, 30 * u)
+    rule(im, W * S / 2, 138 * u, 30 * u)
     text(d, (W * S / 2, 145 * u), "PURE GAIN", font("Barlow-SemiBold.ttf", 9.5 * u), MINT, 0.3, "c")
     text(d, (W * S / 2, 159 * u), "VOCAL LEVELER", font("Barlow-SemiBold.ttf", 9.5 * u), MINT, 0.3, "c")
     shot(im, W * S / 2, 184 * u, 148 * u)
@@ -153,6 +177,22 @@ def icon(size):
     out = tile.convert("RGBA"); out.putalpha(mask)
     return out.resize((size, size), Image.LANCZOS)
 
+# ------------------------------------------------------------------ icono completo (onda + franja VOCAL PRO)
+def app_icon(size):
+    S = 2
+    n = size * S
+    tile = vgrad(n, n, (24, 32, 42), (8, 10, 14))
+    glow(tile, n * 0.5, n * 0.32, n * 0.35, MINT, 22)
+    mask = Image.new("L", (n, n), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, n - 1, n - 1], radius=n * 0.2, fill=255)
+    border = Image.new("L", (n, n), 0)
+    ImageDraw.Draw(border).rounded_rectangle([n * 0.006, n * 0.006, n * 0.994, n * 0.994], radius=n * 0.2, outline=255, width=max(2, int(n * 0.012)))
+    draw_gradient_mask(tile, border.point(lambda v: int(v * 0.6)), 0, n, [(0, BLUE), (1, MINT)])
+    wave(tile, n * 0.15, n * 0.42, n * 0.70)
+    badge(tile, n * 0.5, n * 0.70, n * 0.66, n * 0.155, px=n * 0.085)
+    out = tile.convert("RGBA"); out.putalpha(mask)
+    return out.resize((size, size), Image.LANCZOS)
+
 # ------------------------------------------------------------------ fondo macOS (620 x 418 pt, @2x)
 def mac_background():
     W, H = 1240, 836
@@ -163,10 +203,10 @@ def mac_background():
     glow(card, cw * S / 2, 90 * S, 110 * S, MINT, 30)
     u = S
     wave(card, 112 * u, 70 * u, 116 * u)
-    wordmark(card, cw * S / 2, 124 * u, 30 * u)
+    wordmark(card, cw * S / 2, 112 * u, 26 * u, stacked=True)
     d = ImageDraw.Draw(card)
-    rule(card, cw * S / 2, 176 * u, 44 * u)
-    text(d, (cw * S / 2, 188 * u), "PURE GAIN VOCAL LEVELER", font("Barlow-SemiBold.ttf", 12.5 * u), MINT, 0.22, "c")
+    rule(card, cw * S / 2, 180 * u, 44 * u)
+    text(d, (cw * S / 2, 190 * u), "PURE GAIN VOCAL LEVELER", font("Barlow-SemiBold.ttf", 12.5 * u), MINT, 0.22, "c")
     shot(card, cw * S / 2, 220 * u, 300 * u)
     text(d, (cw * S / 2, 434 * u), "PEACE AUDIO LABS", font("Barlow-SemiBold.ttf", 14 * u), TEXT, 0.28, "c")
     card = card.resize((cw, ch), Image.LANCZOS)
@@ -179,6 +219,7 @@ for sc, n in ((1, 164), (1.25, 205), (1.5, 246), (1.75, 287), (2, 328)):
     wizard(sc).save(OUT + f"win_wizard_{n}.bmp")
 for n in (55, 69, 83, 96, 110):
     small(n).save(OUT + f"win_small_{n}.bmp")
-icon(256).save(OUT + "UnityVocalPro.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+app_icon(1024).save(OUT + "UnityVocalPro-Icono.png")
+app_icon(256).save(OUT + "UnityVocalPro.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 mac_background().save(OUT + "mac_background.png")
 print("ok")
