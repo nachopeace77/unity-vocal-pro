@@ -286,12 +286,6 @@ bool UVPPlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer, juce::
             auto renderRange = blockRange.getIntersectionWith (playbackRange);
             if (renderRange.isEmpty()) continue;
 
-            const juce::Range<juce::int64> modRange { region->getStartInAudioModificationSamples(),
-                                                      region->getEndInAudioModificationSamples() };
-            const auto offset = modRange.getStart() - playbackRange.getStart();
-            renderRange = renderRange.getIntersectionWith (modRange.movedToStartAt (playbackRange.getStart()));
-            if (renderRange.isEmpty()) continue;
-
             auto* source = region->getAudioModification()->getAudioSource();
             auto it = sources.find (source);
             if (it == sources.end())
@@ -444,6 +438,15 @@ bool UVPPlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 }
                 continue;
             }
+
+            // misma frecuencia: las muestras de la modificacion y las del proyecto coinciden
+            // (con otra frecuencia esto NO vale: ese caso ya se resolvio arriba, por tiempo)
+            const juce::Range<juce::int64> modRange { region->getStartInAudioModificationSamples(),
+                                                      region->getEndInAudioModificationSamples() };
+            const auto offset = modRange.getStart() - playbackRange.getStart();
+            renderRange = renderRange.getIntersectionWith (modRange.movedToStartAt (playbackRange.getStart()));
+            if (renderRange.isEmpty()) continue;
+
             if (auto* b = dynamic_cast<juce::BufferingAudioReader*> (st.reader.get()))
                 b->setReadTimeout (realtime == juce::AudioProcessor::Realtime::no ? 100 : 0);
 

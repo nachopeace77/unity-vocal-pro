@@ -170,6 +170,12 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
         // "piso" cae dentro de la voz suave y se botaban las S suaves (2 Vox: 5 de cada 10). En ese
         // caso se mide desde la voz: 32 dB bajo su nivel tipico (comparado con splitS en 5 voces).
         f.sibGateDb = std::max (-86.0f, f.noiseFloorDb < medDb - 21.0f ? f.noiseFloorDb + 2.0f : medDb - 32.0f);
+        // Ademas, una S nunca esta a mas de ~33 dB bajo las partes fuertes de la voz (percentil 90).
+        // En pistas con mucho silencio (ponches) el piso queda muy abajo y el ruido o las respiraciones
+        // brillantes entre frase y frase se marcaban como S (PONCHES: 112 S falsas a -55/-70 dB).
+        auto p90 = levels;
+        std::nth_element (p90.begin(), p90.begin() + (long) (p90.size() * 9 / 10), p90.end());
+        f.sibGateDb = std::max (f.sibGateDb, p90[p90.size() * 9 / 10] - 33.0f);
     }
 
     // ---- calibracion automatica de las S (como splitS): el brillo de la voz y el de las S
@@ -204,9 +210,9 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
                 int edge = peak;
                 while (edge < bins - 1 && hs[(size_t) edge] > 0.05f * hs[(size_t) peak]) ++edge;
                 const float edgeLog = lo + (hiV - lo) * ((float) edge + 0.5f) / bins;
-                // tope 0.25: en tomas cortas o con poco silencio el grupo de las S se pega al de la voz,
+                // tope 0.20 (antes 0.25, en coros se perdian 3 de cada 10 S suaves): en tomas cortas o con poco silencio el grupo de las S se pega al de la voz,
                 // el borde se corre a la derecha y el umbral subia hasta 0.6 (se perdian 5 de cada 10 S)
-                f.autoBrightness = juce::jlimit (0.05f, 0.25f, 2.4f * std::pow (10.0f, edgeLog));
+                f.autoBrightness = juce::jlimit (0.05f, 0.20f, 2.4f * std::pow (10.0f, edgeLog));
             }
         }
     }
@@ -355,6 +361,13 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     }
     fillShortGaps (sib, msToFrames (20.0f));
     removeShortRuns (sib, std::max (2, msToFrames (10.0f)));
+    // una S corta (un solo bloque) pero muy brillante y ruidosa tambien cuenta (comparado con splitS
+    // en coros: S cortas de consonantes que antes se botaban)
+    for (size_t i = 0; i < n; ++i)
+    {
+        const auto& ff = f.frames[i];
+        if (ff.rmsDb > f.sibGateDb && ff.hfRatio > 1.6f * bThr && ff.flatness > fThr) sib[i] = 1;
+    }
 
     // ---- 2) voz confirmada (lo que esta por encima del ruido de la sala, o una S)
     for (size_t i = 0; i < n; ++i)
