@@ -391,71 +391,122 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     plan.outputDb = ref + staticDb + outDb;
     plan.referenceFound = true;
 
-    // ---- 4) emparejado continuo. Lo que suena mas fuerte que lo tipico baja entero (con Cantidad 70 %
-    //         o mas); lo que suena mas suave sube segun Cantidad.
-    const float amountDown = juce::jlimit (0.0f, 1.0f, s.amount / 0.7f);
-    std::vector<float> dyn (n, 0.0f);
-    float hold = 0.0f;
-    for (size_t i = 0; i < n; ++i)
-    {
-        if (tonal[i] && L[i] > -149.0f)
-        {
-            const float d = (L[i] > ref ? amountDown : s.amount) * (ref - L[i]);
-            dyn[i] = juce::jlimit (-s.maxRangeDb, s.maxRangeDb, d);
-            hold = dyn[i];
-        }
-        else if (voice[i])
-            dyn[i] = hold;   // S y consonantes siguen a la voz que las rodea
-        else
-            dyn[i] = 0.0f;   // silencio: solo la ganancia de base
-    }
-
-    std::vector<float> levelDb (n);
-    for (size_t i = 0; i < n; ++i) levelDb[i] = staticDb + dyn[i] + outDb;
-    zeroPhaseSmooth (levelDb, onePoleAlpha (hopMs, std::max (5.0f, s.smoothingMs)));
-
-    // ---- 4b) gain automatico por palabra: con la ganancia ya puesta, una palabra (200 ms, como la
-    //          oye el oido) que queda por encima del nivel de salida se baja entera, con anticipo y sin
-    //          bombeo. No toca silabas sueltas ni picos: la onda conserva su forma natural.
-    //          "Picos": 50 % la deja 0.5 dB bajo el nivel de salida; 100 % 1.5 dB bajo; 0 % apagado.
-    if (s.peaks > 0.0f)
-    {
-        const float outRef = ref + staticDb + outDb;
-        const float knee = 0.5f - 2.0f * s.peaks;
-        const float amountS = std::min (1.0f, s.peaks * 2.0f);
-        const auto Ls = windowedLevel (power, tonal, std::max (2, msToFrames (200.0f)));
-        std::vector<float> red (n, 0.0f);
-        float holdR = 0.0f;
-        for (size_t i = 0; i < n; ++i)
-        {
-            if (tonal[i] && Ls[i] > -149.0f)
-            {
-                const float over = Ls[i] + levelDb[i] - (outRef + knee);
-                holdR = red[i] = std::max (-12.0f, -amountS * std::max (0.0f, over));
-            }
-            else if (voice[i]) red[i] = holdR;
-            else holdR = 0.0f;
-        }
-        std::vector<float> wide (red);
-        const int r = std::max (1, msToFrames (20.0f));
-        for (size_t i = 0; i < n; ++i)
-            for (int k = -r; k <= r; ++k)
-            {
-                const long j = (long) i + k;
-                if (j >= 0 && j < (long) n) wide[i] = std::min (wide[i], red[(size_t) j]);
-            }
-        zeroPhaseSmooth (wide, onePoleAlpha (hopMs, 22.0f));
-        for (size_t i = 0; i < n; ++i) levelDb[i] += wide[i];
-    }
-
-    // ---- 5) S: Resto / S con fundidos cortos (crossfade)
-    std::vector<float> sibDb (n);
+    // ---- 4) AUTO-VOLUMEN POR PALABRA (la onda no cambia de forma).
+    //         La voz se corta en palabras/frases en sus valles naturales (donde la senal baja). Cada
+    //         palabra recibe UNA sola ganancia, pareja de principio a fin: es como mover el fader entre
+    //         palabras. Dentro de la palabra no hay curva, ni limitacion, ni corte de picos.
+    //         - Lo que suena mas fuerte que lo tipico baja entero; lo mas suave sube segun Cantidad.
+    //         - Si una palabra llegaria al techo, se baja la palabra entera (no se recortan sus picos).
+    //         - El cambio de una palabra a otra ocurre solo en el valle entre ellas (rampa corta).
+    //         - Una nota larga que crece sin ningun valle queda con una sola ganancia: bajar solo su
+    //           parte alta cambiaria su forma (eso lo termina el compresor de la etapa siguiente).
+    std::vector<float> sibDb (n);    // S: Resto / S con fundidos cortos (crossfade)
     for (size_t i = 0; i < n; ++i) sibDb[i] = sib[i] ? s.sGainDb : s.restGainDb;
     boxSmooth (sibDb, std::max (1, msToFrames (s.crossfadeMs)) + 1);
 
-    // ---- 6) techo de picos (seguridad, en dBFS): solo baja la ganancia donde el pico pasaria del techo,
-    //         lento (60 ms, con anticipo) para que actue como gain y no como recorte. En las 5 voces de
-    //         prueba casi nunca actua: el emparejado lo hacen las etapas 4 y 4b.
+    std::vector<float> dyn (n, 0.0f), levelDb (n, staticDb + outDb);
+    {
+        // valles: con TODO el sonido (consonantes y S incluidas: suelen estar justo en el valle)
+        const std::vector<uint8_t> allFrames (n, 1);
+        const auto Lw = windowedLevel (power, allFrames, std::max (2, msToFrames (30.0f)));
+        const int look = msToFrames (150.0f), loc = msToFrames (60.0f);
+        auto valleyDepth = [&] (size_t i, size_t lo, size_t hi) -> float
+        {
+            if (Lw[i] < -149.0f) return 0.0f;
+            for (int k = -loc; k <= loc; ++k)
+            {
+                const long j = (long) i + k;
+                if (j >= (long) lo && j < (long) hi && Lw[(size_t) j] > -149.0f && Lw[(size_t) j] < Lw[i]) return 0.0f;
+            }
+            float mxL = -200.0f, mxR = -200.0f;
+            for (int k = 1; k <= look; ++k)
+            {
+                if ((long) i - k >= (long) lo) mxL = std::max (mxL, Lw[i - (size_t) k]);
+                if (i + (size_t) k < hi) mxR = std::max (mxR, Lw[i + (size_t) k]);
+            }
+            const float dMin = std::min (mxL, mxR) - Lw[i], dMax = std::max (mxL, mxR) - Lw[i];
+            // valle claro a ambos lados (6 dB), o el pie de una palabra mucho mas fuerte (escalon)
+            return dMax >= 8.0f ? std::max (dMin, 6.0f) : dMin;   // pie de un escalon de 8 dB o mas
+        };
+
+        std::vector<uint8_t> cut (n, 0);
+        for (size_t i = 0; i < n; ++i)
+            cut[i] = (! voice[i] || valleyDepth (i, 0, n) >= 6.0f) ? 1 : 0;
+
+        // tramos (palabras / frases)
+        std::vector<std::pair<size_t, size_t>> segs;
+        for (size_t i = 0; i < n;)
+        {
+            if (cut[i]) { ++i; continue; }
+            size_t j = i; while (j < n && ! cut[j]) ++j;
+            segs.push_back ({ i, j });
+            i = j;
+        }
+        // una ganancia por tramo
+        const float downFactor = juce::jlimit (0.0f, 1.0f, (s.amount / 0.7f) * (0.5f + s.peaks));
+        std::vector<float> segGain (n, std::nanf (""));
+        for (const auto& [a0, b0] : segs)
+        {
+            double p = 0.0; int c = 0; float room = 1000.0f;
+            for (size_t k = a0; k < b0; ++k)
+            {
+                if (tonal[k]) { p += power[k]; ++c; }
+                room = std::min (room, s.peakCeilingDb - (f.frames[k].peakDb + staticDb + outDb + sibDb[k]));
+            }
+            float d = 0.0f;
+            if (c > 0)
+            {
+                const float segLoud = powerToDb (p / c);
+                d = (segLoud > ref ? downFactor : s.amount) * (ref - segLoud);
+                d = juce::jlimit (-s.maxRangeDb, s.maxRangeDb, d);
+            }
+            d = std::min (d, room);   // llegaria al techo: baja la palabra ENTERA
+            for (size_t k = a0; k < b0; ++k) { segGain[k] = d; dyn[k] = d; }
+        }
+
+        // valles y silencios: rampa corta centrada en lo mas bajo del valle (la onda ahi casi no suena)
+        const int ramp = std::max (2, msToFrames (juce::jlimit (10.0f, 60.0f, s.smoothingMs * 0.5f)));
+        std::vector<float> g (n, 0.0f);
+        for (size_t i = 0; i < n;)
+        {
+            if (! std::isnan (segGain[i])) { g[i] = segGain[i]; ++i; continue; }
+            size_t j = i; while (j < n && std::isnan (segGain[j])) ++j;   // hueco [i, j)
+            const float gA = i > 0 ? segGain[i - 1] : (j < n ? segGain[j] : 0.0f);
+            const float gB = j < n ? segGain[j] : gA;
+            size_t c = i;   // centro: el punto mas bajo del hueco
+            for (size_t k = i; k < j; ++k) if (f.frames[k].rmsDb < f.frames[c].rmsDb) c = k;
+            const long half = std::max<long> (ramp / 2, (long) (j - i) / 2);
+            const long r0 = std::max<long> ((long) i - 1, (long) c - half), r1 = std::min<long> ((long) j, (long) c + half);
+            const long prot = msToFrames (s.protectionMs);
+            const bool silence = std::all_of (voice.begin() + (long) i, voice.begin() + (long) j, [] (uint8_t v) { return v == 0; });
+            if (silence && (long) (j - i) > 2 * prot + 2 * ramp)
+            {
+                // silencio largo: lejos de las palabras la ganancia vuelve a la base (igual que antes)
+                const long e1 = (long) i + prot, e2 = (long) j - prot;
+                for (size_t k = i; k < j; ++k)
+                {
+                    const long kk = (long) k;
+                    float v = 0.0f;
+                    if (kk < e1) v = gA;
+                    else if (kk < e1 + ramp) v = gA * (1.0f - (float) (kk - e1) / (float) ramp);
+                    else if (kk >= e2) v = gB;
+                    else if (kk >= e2 - ramp) v = gB * (float) (kk - (e2 - ramp)) / (float) ramp;
+                    g[k] = (i == 0 && kk < e2 - ramp) ? 0.0f : (j == n && kk >= e1 + ramp ? 0.0f : v);
+                }
+            }
+            else
+                for (size_t k = i; k < j; ++k)
+                {
+                    const float t = r1 > r0 ? juce::jlimit (0.0f, 1.0f, (float) ((long) k - r0) / (float) (r1 - r0)) : 1.0f;
+                    g[k] = gA + (gB - gA) * t;
+                }
+            i = j;
+        }
+        dyn.swap (g);
+        for (size_t i = 0; i < n; ++i) levelDb[i] = staticDb + outDb + dyn[i];
+    }
+
+    // ---- 6) seguridad final del techo (no deberia actuar: la etapa 4 ya baja la palabra entera).
     {
         std::vector<float> red (n, 0.0f);
         for (size_t i = 0; i < n; ++i)

@@ -533,8 +533,10 @@ public:
         autoGain.setBounds ((int) levelPanel.getRight() - 112, y0 + 12, 94, 26);
         levelBar.setBounds (L.x + 18, y0 + 46, 430, 42);
         mainKnob.setBounds (L.x + 18, y0 + 104, 176, 196);   // centrada entre las dos filas de perillas
-        amount.setBounds (L.x + 212, y0 + 92, 118, 100);   speed.setBounds (L.x + 330, y0 + 92, 118, 100);
-        peaks.setBounds (L.x + 212, y0 + 200, 118, 100);   ceiling.setBounds (L.x + 330, y0 + 200, 118, 100);
+        // Velocidad ya no se usa (el nivelado es por palabra): la perilla no se muestra
+        speed.setVisible (false);
+        amount.setBounds (L.x + 212, y0 + 92, 118, 100);   peaks.setBounds (L.x + 330, y0 + 92, 118, 100);
+        ceiling.setBounds (L.x + 271, y0 + 200, 118, 100);
 
         atten.setBounds (G.x + 18, y0 + 46, 112, 108);  fade.setBounds (G.x + 130, y0 + 46, 112, 108);  protect.setBounds (G.x + 242, y0 + 46, 112, 108);
         cleanBox = { (float) G.x + 18, (float) y0 + 162, 337, 72 };
