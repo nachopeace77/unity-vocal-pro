@@ -16,7 +16,7 @@ bool AnalysisSettings::operator== (const AnalysisSettings& o) const noexcept
         && same (amount, o.amount) && same (windowMs, o.windowMs) && same (peaks, o.peaks)
         && same (smoothingMs, o.smoothingMs) && same (maxRangeDb, o.maxRangeDb) && same (peakCeilingDb, o.peakCeilingDb)
         && same (attenuationDb, o.attenuationDb) && same (fadeMs, o.fadeMs) && same (protectionMs, o.protectionMs)
-        && keepAmbience == o.keepAmbience && hardCut == o.hardCut
+        && keepAmbience == o.keepAmbience && hardCut == o.hardCut && protectTails == o.protectTails
         && same (restGainDb, o.restGainDb) && same (sGainDb, o.sGainDb) && same (brightness, o.brightness)
         && same (tone, o.tone) && same (crossfadeMs, o.crossfadeMs);
 }
@@ -28,10 +28,9 @@ float brightnessThresholdFor (float autoThreshold, float brightness) noexcept
 
 float flatnessThresholdFor (float tone) noexcept
 {
-    // 45 -> 0.039 (ajustado contra splitS en 5 voces: principal, dobles y verso). Escala logaritmica:
-    // 0 -> 0.004 (casi todo cuenta como S) .. 100 -> 0.63 (solo S muy ruidosas).
-    // Antes era 0.02 + 0.29 x tone (45 -> 0.15): en dobles y coros botaba la mayoria de las S.
-    return 0.004f * std::pow (10.0f, 2.2f * juce::jlimit (0.0f, 1.0f, tone));
+    // planitud de TODO el espectro (como splitS). 45 -> 0.0003 (igualado con splitS en 10 pistas);
+    // escala logaritmica: 0 -> 0.000012 (casi todo cuenta) .. 100 -> 0.015 (solo S muy ruidosas)
+    return 0.0003f * std::pow (10.0f, 3.1f * (juce::jlimit (0.0f, 1.0f, tone) - 0.45f));
 }
 
 //==============================================================================
@@ -84,6 +83,16 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
     const auto numFrames = (size_t) std::max<int64_t> (1, (numSamples + hop - 1) / hop);
     f.frames.resize (numFrames);
 
+    // tono (como splitS: "presencia de tono por autocorrelacion"): ventana de ~21 ms centrada en el bloque
+    int pOrder = 4;
+    while ((1 << pOrder) < (int) std::lround (sampleRate * 0.0213)) ++pOrder;
+    const int pN = 1 << pOrder;
+    juce::dsp::FFT acfFft (pOrder + 1);
+    std::vector<float> pwin ((size_t) pN), pbuf ((size_t) pN * 4);
+    for (int i = 0; i < pN; ++i) pwin[(size_t) i] = 0.5f - 0.5f * std::cos (2.0f * 3.14159265f * (float) i / (float) (pN - 1));
+    const int lagLo = std::max (2, (int) std::lround (sampleRate / 1000.0)), lagHi = std::min (pN - 1, (int) std::lround (sampleRate / 70.0));
+    const int kFlat = std::max (1, (int) std::lround (200.0 / binHz));
+
     for (size_t fr = 0; fr < numFrames; ++fr)
     {
         if ((fr & 4095) == 0 && shouldExit && shouldExit())
@@ -104,6 +113,7 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
         fft.performRealOnlyForwardTransform (buf.data(), true);
 
         double tot = 0.0, hi = 0.0, logSum = 0.0, linSum = 0.0; int nb = 0;
+        double fLog = 0.0, fLin = 0.0; int fN = 0;
         for (int k = kLo; k <= fftN / 2; ++k)
         {
             const double re = buf[(size_t) (2 * k)], im = buf[(size_t) (2 * k + 1)];
@@ -111,9 +121,33 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
             tot += p;
             if (k >= kHi) hi += p;
             if (k >= kHi && k <= kTop) { logSum += std::log (p); linSum += p; ++nb; }
+            if (k >= kFlat) { fLog += std::log (p + 1.0e-14); fLin += p + 1.0e-14; ++fN; }
         }
 
         auto& ff = f.frames[fr];
+        ff.hiPow = (float) hi; ff.totPow = (float) tot;
+        ff.fullFlat = fN > 0 ? (float) (std::exp (fLog / fN) / (fLin / fN)) : 0.0f;
+        {
+            // autocorrelacion (sesgada, con ventana) via FFT: maximo en 1..14 ms / energia
+            const int64_t c = start + hop;   // centro del bloque
+            std::fill (pbuf.begin(), pbuf.end(), 0.0f);
+            for (int i = 0; i < pN; ++i)
+            {
+                const int64_t s0 = c - pN / 2 + i;
+                if (s0 >= 0 && s0 < numSamples) pbuf[(size_t) i] = mono[s0] * pwin[(size_t) i];
+            }
+            acfFft.performRealOnlyForwardTransform (pbuf.data(), true);
+            for (int i = 0; i <= pN; ++i)
+            {
+                const float re = pbuf[(size_t) (2 * i)], im = pbuf[(size_t) (2 * i + 1)];
+                pbuf[(size_t) (2 * i)] = re * re + im * im; pbuf[(size_t) (2 * i + 1)] = 0.0f;
+            }
+            acfFft.performRealOnlyInverseTransform (pbuf.data());
+            const float r0 = pbuf[0];
+            float best = 0.0f;
+            for (int l = lagLo; l <= lagHi; ++l) best = std::max (best, pbuf[(size_t) l]);
+            ff.pitch = r0 > 1.0e-12f ? best / r0 : 0.0f;
+        }
         ff.rmsDb = powerToDb (e / std::max (1, len));
         ff.peakDb = gainToDb (pk);
         ff.hfRatio = (float) (hi / tot);
@@ -216,6 +250,10 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
             }
         }
     }
+
+    // el punto central de Bright/Dark es fijo, como en splitS (igualado con splitS en 10 pistas):
+    // el calibrado automatico por toma daba umbrales distintos en cada pista y se alejaba de splitS
+    f.autoBrightness = kSplitsBrightness;
 
     // huella del ruido: promedio espectral de los bloques mas silenciosos (sin silencio digital)
     const int profileSize = 1 << NoiseReducer::kProfileOrder;
@@ -345,29 +383,37 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     const float hopMs = (float) (1000.0 * f.hop / f.sampleRate);
     auto msToFrames = [hopMs] (float ms) { return std::max (0, (int) std::lround (ms / hopMs)); };
 
-    // ---- 1) S estilo splitS: brillo (calibrado solo) + ruido + nivel
-    const float bThr = brightnessThresholdFor (f.autoBrightness, s.brightness);
+    // ---- 1) S como splitS (manual de splitS: Nivel + Tono + Brillo + Ruido, todos a la vez, y una
+    //         ventana minima). Umbrales igualados con splitS en 10 pistas (5 voces y 5 coros):
+    //         - brillo: energia sobre 4 kHz / total, promediada en 20 ms (4 bloques)
+    //         - ruido:  planitud de todo el espectro (Tone/Noise)
+    //         - tono:   sin nota (autocorrelacion < 0.6, promedio de 15 ms): una S no tiene tono
+    //         - nivel:  por encima de -53 dBFS (y de la compuerta relativa a la voz)
+    const float bThr = brightnessThresholdFor (kSplitsBrightness, s.brightness);
     const float fThr = flatnessThresholdFor (s.tone);
+    const float pThr = 0.6f;      // por encima hay nota: no es S
+    const float lAbs = -52.8f;    // dBFS RMS (20 ms): mas bajo es ruido o respiracion, no S
     plan.brightnessThreshold = bThr;
     std::vector<uint8_t> sib (n, 0), voice (n, 0);
     const float voiceThr = std::max (f.noiseFloorDb + 10.0f, -65.0f);
+    const float gate = std::max (f.sibGateDb, lAbs);
     for (size_t i = 0; i < n; ++i)
     {
-        const auto& ff = f.frames[i];
-        // una S muy brillante (mas de 1.6 veces el umbral) cuenta aunque sea "silbada" (poco ruidosa),
-        // como en splitS; las demas tienen que ser brillantes Y ruidosas
-        sib[i] = (ff.rmsDb > f.sibGateDb
-                  && ff.hfRatio > bThr && (ff.flatness > fThr || ff.hfRatio > 1.6f * bThr)) ? 1 : 0;
+        double hi = 0.0, tot = 0.0, e = 0.0; float pit = 0.0f; int pc = 0;
+        for (long k = (long) i - 2; k <= (long) i + 1; ++k)
+            if (k >= 0 && k < (long) n)
+            {
+                hi += f.frames[(size_t) k].hiPow; tot += f.frames[(size_t) k].totPow;
+                e += std::pow (10.0, f.frames[(size_t) k].rmsDb / 10.0);
+            }
+        for (long k = (long) i - 1; k <= (long) i + 1; ++k)
+            if (k >= 0 && k < (long) n) { pit += f.frames[(size_t) k].pitch; ++pc; }
+        const float bright = tot > 0.0 ? (float) (hi / tot) : 0.0f;
+        const float lvl = powerToDb (e / 4.0);
+        sib[i] = (lvl > gate && bright > bThr && f.frames[i].fullFlat > fThr && pit / (float) std::max (1, pc) < pThr) ? 1 : 0;
     }
-    fillShortGaps (sib, msToFrames (20.0f));
-    removeShortRuns (sib, std::max (2, msToFrames (10.0f)));
-    // una S corta (un solo bloque) pero muy brillante y ruidosa tambien cuenta (comparado con splitS
-    // en coros: S cortas de consonantes que antes se botaban)
-    for (size_t i = 0; i < n; ++i)
-    {
-        const auto& ff = f.frames[i];
-        if (ff.rmsDb > f.sibGateDb && ff.hfRatio > 1.6f * bThr && ff.flatness > fThr) sib[i] = 1;
-    }
+    fillShortGaps (sib, 3);     // huecos de hasta 15 ms dentro de una S
+    removeShortRuns (sib, 2);   // ventana minima (como Window de splitS): una S dura al menos 10 ms
 
     // ---- 2) voz confirmada (lo que esta por encima del ruido de la sala, o una S)
     for (size_t i = 0; i < n; ++i)
@@ -457,9 +503,10 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
         }
         // una ganancia por tramo
         const float downFactor = juce::jlimit (0.0f, 1.0f, (s.amount / 0.7f) * (0.5f + s.peaks));
-        std::vector<float> segGain (n, std::nanf (""));
-        for (const auto& [a0, b0] : segs)
+        std::vector<float> segGain (n, std::nanf ("")), segLoudOf (segs.size(), std::nanf (""));
+        for (size_t si = 0; si < segs.size(); ++si)
         {
+            const auto [a0, b0] = segs[si];
             double p = 0.0; int c = 0; float room = 1000.0f;
             for (size_t k = a0; k < b0; ++k)
             {
@@ -470,11 +517,34 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
             if (c > 0)
             {
                 const float segLoud = powerToDb (p / c);
+                segLoudOf[si] = segLoud;
                 d = (segLoud > ref ? downFactor : s.amount) * (ref - segLoud);
                 d = juce::jlimit (-s.maxRangeDb, s.maxRangeDb, d);
             }
             d = std::min (d, room);   // llegaria al techo: baja la palabra ENTERA
             for (size_t k = a0; k < b0; ++k) { segGain[k] = d; dyn[k] = d; }
+        }
+
+        // COLAS Y AMBIENTE: lo que esta muy por debajo de la voz tipica (colas de reverb o delay, la
+        // nota que muere, respiraciones, sala) no es una palabra suave: no se sube. Antes se subia hasta
+        // el rango maximo (TEJADA: colas subidas +18 dB = bombeo). Entre 12 y 20 dB bajo la voz la subida
+        // se va apagando; mas abajo sigue con la ganancia de lo anterior (si viene pegado) o la base.
+        if (s.protectTails)
+        {
+            const float q0 = 12.0f, q1 = 20.0f;
+            const int gapMax = msToFrames (300.0f);
+            for (size_t q = 0; q < segs.size(); ++q)
+            {
+                const auto [a0, b0] = segs[q];
+                if (std::isnan (segLoudOf[q])) continue;
+                const float quiet = ref - segLoudOf[q];
+                if (quiet <= q0) continue;
+                const float w = juce::jlimit (0.0f, 1.0f, (q1 - quiet) / (q1 - q0));
+                float hold = 0.0f;
+                if (q > 0 && (long) a0 - (long) segs[q - 1].second <= gapMax) hold = segGain[segs[q - 1].second - 1];
+                const float d = std::min (segGain[a0], w * segGain[a0] + (1.0f - w) * hold);
+                for (size_t k = a0; k < b0; ++k) { segGain[k] = d; dyn[k] = d; }
+            }
         }
 
         // valles y silencios: rampa corta centrada en lo mas bajo del valle (la onda ahi casi no suena)
@@ -488,7 +558,9 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
             const float gB = j < n ? segGain[j] : gA;
             size_t c = i;   // centro: el punto mas bajo del hueco
             for (size_t k = i; k < j; ++k) if (f.frames[k].rmsDb < f.frames[c].rmsDb) c = k;
-            const long half = std::max<long> (ramp / 2, (long) (j - i) / 2);
+            // hueco largo con sonido (cola de reverb/delay que baja hasta el valle): la ganancia se
+            // mantiene y cambia con una rampa corta en lo mas bajo, no repartida por toda la cola
+            const long half = (! s.protectTails || (long) (j - i) <= 3 * ramp) ? std::max<long> (ramp / 2, (long) (j - i) / 2) : (long) ramp / 2;
             const long r0 = std::max<long> ((long) i - 1, (long) c - half), r1 = std::min<long> ((long) j, (long) c + half);
             const long prot = msToFrames (s.protectionMs);
             const bool silence = std::all_of (voice.begin() + (long) i, voice.begin() + (long) j, [] (uint8_t v) { return v == 0; });
@@ -496,15 +568,18 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
             {
                 // silencio largo: lejos de las palabras la ganancia vuelve a la base (igual que antes)
                 const long e1 = (long) i + prot, e2 = (long) j - prot;
+                // la vuelta a la base es lenta (hasta 300 ms): ahi solo queda la cola de la sala o de la
+                // reverb, y un cambio rapido de varios dB se oiria como un escalon en la cola
+                const long rs = s.protectTails ? std::max<long> (ramp, std::min<long> (msToFrames (300.0f), (e2 - e1) / 2)) : (long) ramp;
                 for (size_t k = i; k < j; ++k)
                 {
                     const long kk = (long) k;
                     float v = 0.0f;
                     if (kk < e1) v = gA;
-                    else if (kk < e1 + ramp) v = gA * (1.0f - (float) (kk - e1) / (float) ramp);
+                    else if (kk < e1 + rs) v = gA * (1.0f - (float) (kk - e1) / (float) rs);
                     else if (kk >= e2) v = gB;
                     else if (kk >= e2 - ramp) v = gB * (float) (kk - (e2 - ramp)) / (float) ramp;
-                    g[k] = (i == 0 && kk < e2 - ramp) ? 0.0f : (j == n && kk >= e1 + ramp ? 0.0f : v);
+                    g[k] = (i == 0 && kk < e2 - ramp) ? 0.0f : (j == n && kk >= e1 + rs ? 0.0f : v);
                 }
             }
             else

@@ -26,6 +26,9 @@ struct FrameFeature
     float loudDb = -150.0f;   // energia con ponderacion K (la de LUFS): el volumen como lo siente el oido
     float hfRatio = 0.0f;     // brillo: energia sobre 4 kHz / energia total
     float flatness = 0.0f;    // ruido: planitud espectral entre 4 y 16 kHz (0 tonal .. 1 ruido)
+    float hiPow = 0.0f, totPow = 0.0f;   // energia sobre 4 kHz y total (para el brillo promediado)
+    float fullFlat = 0.0f;    // ruido de todo el espectro (200 Hz .. Nyquist): Tone/Noise como splitS
+    float pitch = 0.0f;       // tono: autocorrelacion normalizada (0 sin tono .. 1 nota clara), como splitS
 };
 
 struct VocalFeatures
@@ -59,6 +62,9 @@ struct AnalysisSettings
     float protectionMs = 80.0f;
     bool keepAmbience = true;
     bool hardCut = false;
+    // Silencios apagado (voz ya mezclada, con reverb o delay): las colas no se suben y la vuelta a la
+    // base en los silencios es lenta. Con Silencios encendido el nivelado es exactamente el de antes.
+    bool protectTails = false;
 
     // S (estilo splitS)
     float restGainDb = 0.0f;
@@ -83,6 +89,8 @@ struct Phrase
     Devuelve 0 si ahi no hay voz (silencio). */
 /** Brillo calibrado de referencia para Live (no hay toma completa para calibrar). */
 constexpr float kLiveAutoBrightness = 0.13f;
+/** Umbral de brillo fijo (centro de Bright/Dark), igualado a splitS en 10 voces y coros. */
+constexpr float kSplitsBrightness = 0.114f;
 /** Escala de la barra Bright/Dark: de punta a punta son +/- 2.4 decadas de brillo alrededor del
     punto calibrado (asi, como en splitS, la voz normal se ve abajo en azul y las S suben en naranja). */
 constexpr float kBrightnessDecades = 2.4f;

@@ -29,7 +29,7 @@ namespace ids
     inline constexpr const char* healthyMax  = "healthyMax";
 
     // Silencios y ruido
-    inline constexpr const char* gateOn       = "gateOn";        // LED del modulo: silencios y limpieza encendidos
+    inline constexpr const char* gateOn       = "gateOn";        // LED de Silencios (la limpieza de sala tiene su propio LED: cleanOn)
     inline constexpr const char* attenuation  = "attenuation";
     inline constexpr const char* fade         = "fade";
     inline constexpr const char* protection   = "protection";
@@ -95,7 +95,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         NormalisableRange<float> (-30.0f, -3.0f, 0.1f), -9.0f, attr (db1)));
 
     auto gate = std::make_unique<AudioProcessorParameterGroup> ("gate", "Silencios y ruido", "|");
-    gate->addChild (std::make_unique<AudioParameterBool> (ParameterID { ids::gateOn, 1 }, "Silencios y ruido", true));
+    gate->addChild (std::make_unique<AudioParameterBool> (ParameterID { ids::gateOn, 1 }, "Silencios", true));
     gate->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::attenuation, 1 }, "Atenuacion",
         NormalisableRange<float> (-40.0f, 0.0f, 0.5f), -10.0f, attr (db1)));
     gate->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::fade, 1 }, "Fundido",

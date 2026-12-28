@@ -57,7 +57,7 @@ AnalysisSettings UnityVocalProAudioProcessor::readSettings() const
     s.crossfadeMs = pCross->load();
 
     // LED de cada modulo: apagado = el modulo no toca el audio (la deteccion sigue para el nivel)
-    if (pGateOn->load() < 0.5f) { s.attenuationDb = 0.0f; s.hardCut = false; s.keepAmbience = false; }
+    if (pGateOn->load() < 0.5f) { s.attenuationDb = 0.0f; s.hardCut = false; s.keepAmbience = false; s.protectTails = true; }
     if (pSibOn->load() < 0.5f)  { s.sGainDb = 0.0f; s.restGainDb = 0.0f; }
     return s;
 }
@@ -65,7 +65,7 @@ AnalysisSettings UnityVocalProAudioProcessor::readSettings() const
 RenderOptions UnityVocalProAudioProcessor::readRenderOptions (bool bypassed) const
 {
     RenderOptions o;
-    o.cleanOn = pCleanOn->load() > 0.5f && pGateOn->load() > 0.5f;
+    o.cleanOn = pCleanOn->load() > 0.5f;   // limpieza de sala: LED propio, independiente de Silencios
     o.cleanAmount = pClean->load() / 100.0f;
     const bool sibOn = pSibOn->load() > 0.5f;
     o.listenS = sibOn && pListen->load() > 0.5f;
@@ -471,7 +471,7 @@ void UnityVocalProAudioProcessor::publishDisplay (const VocalFeatures& f, const 
     const size_t cols = std::min<size_t> (frames, 2400);
     d->durationSec = (double) f.numSamples / f.sampleRate;
     d->peakDb.assign (cols, -150.0f); d->rmsDb.assign (cols, -150.0f); d->gainDb.assign (cols, 0.0f);
-    d->cleanOn = pCleanOn->load() > 0.5f && pGateOn->load() > 0.5f;
+    d->cleanOn = pCleanOn->load() > 0.5f;
     d->silenceDb = pAtten->load();
     d->sibilant.assign (cols, 0); d->voiced.assign (cols, 0);
 

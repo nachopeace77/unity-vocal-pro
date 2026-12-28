@@ -340,12 +340,14 @@ public:
         addAndMakeVisible (analyse);
 
         // ---- LED de los modulos: encienden y apagan Silencios y ruido / Sibilancias
-        for (auto* b : { &gateLed, &sibLed })
+        for (auto* b : { &gateLed, &sibLed, &cleanLed })
         {
             b->onStateChange = [this] { repaint(); };
             addAndMakeVisible (b);
         }
         gateLedAttachment = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, ids::gateOn, gateLed);
+        cleanLedAttachment = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, ids::cleanOn, cleanLed);
+        cleanSwitch.setVisible (false);   // la limpieza se enciende con su LED
         sFader.slider.getProperties().set ("letter", "S");   // la S en el circulito, como splitS
         rest.slider.getProperties().set ("led", theme::cyan.toString());   // Resto = cian, como la parte de abajo de la barra Bright/Dark
         sibLedAttachment  = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, ids::sibOn, sibLed);
@@ -366,7 +368,8 @@ public:
         crossfade.setLabel ("CROSSFADE");
         mainKnob.applyLanguage();
         rest.setLabel (T ("RESTO", "REST"), T ("Solo: escucha solo el resto (sin las S)", "Solo: listen to the rest only (no S)"));
-        gateLed.setTooltip (T ("Enciende o apaga Silencios y ruido (atenuaci\xc3\xb3n de silencios y limpieza de sala)", "Turns Silence & Noise on or off (silence attenuation and room cleanup)"));
+        gateLed.setTooltip (T ("Enciende o apaga Silencios (la bajada de los silencios). Apagado: los finales con reverb o delay quedan intactos", "Turns Silence on or off (the silence dip). Off: endings with reverb or delay stay untouched"));
+        cleanLed.setTooltip (T ("Enciende o apaga la Limpieza de sala (quita el ruido de fondo). Funciona aunque Silencios est\xc3\xa9 apagado", "Turns Room cleanup on or off (removes background noise). Works even with Silence off"));
         sibLed.setTooltip (T ("Enciende o apaga las Sibilancias (Resto y S vuelven a 0 dB)", "Turns Sibilance on or off (Rest and S go back to 0 dB)"));
         sFader.setLabel ("S", T ("Solo: escucha solo las S que se detectaron", "Solo: listen to the detected S only"));
         latency.setLabels ({ T ("MEZCLA", "MIX"), T ("GRABACI\xc3\x93N", "RECORD") });
@@ -523,9 +526,7 @@ public:
 
         // ---- modulos
         drawModule (g, levelPanel, mint, T ("NIVEL", "LEVEL"), T ("solo ganancia", "gain only"));
-        drawModule (g, gatePanel, blue, T ("SILENCIOS Y RUIDO", "SILENCE & NOISE"), {}, gateLed.getToggleState());
-        g.setColour (dim); g.setFont (f.ui (12.0f));
-        g.drawText (T ("huella de ruido: auto", "noise print: auto"), juce::Rectangle<float> (gatePanel.getX(), gatePanel.getY() + 14, gatePanel.getWidth() - 18, 18), juce::Justification::centredRight);
+        drawModule (g, gatePanel, blue, T ("SILENCIOS", "SILENCE"), {}, gateLed.getToggleState());
         juce::String sibSub;
         {
             // cuantas S encontro en la toma (solo con la toma analizada)
@@ -553,17 +554,33 @@ public:
         }
         const float gA = gateLed.getToggleState() ? 1.0f : 0.35f;   // modulo apagado: textos en gris
         g.setColour (textSoft.withMultipliedAlpha (gA));
-        drawSpaced (g, T ("SILENCIOS", "SILENCES"), { gatePanel.getX() + 18 + (gatePanel.getWidth() - 373) * 0.5f, silenceLabelY, 200, 16 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
+        drawSpaced (g, T ("MODO", "MODE"), { gatePanel.getX() + 18 + (gatePanel.getWidth() - 373) * 0.5f, silenceLabelY, 200, 16 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
 
-        // caja de limpieza
-        g.setColour (juce::Colour (0xff0a1016)); g.fillRoundedRectangle (cleanBox, 10.0f);
-        g.setColour (borderLo); g.drawRoundedRectangle (cleanBox, 10.0f, 1.0f);
-        g.setColour (textSoft.withMultipliedAlpha (gA));
-        drawSpaced (g, T ("LIMPIEZA DE SALA", "ROOM CLEANUP"), { cleanBox.getX() + 12, cleanBox.getY() + 8, 160, 18 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
-        g.setColour (dim.withMultipliedAlpha (gA)); g.setFont (f.ui (11.0f));
-        g.drawText (T ("tipo NS", "NS style"), juce::Rectangle<float> (cleanBox.getX() + 152, cleanBox.getY() + 8, 60, 18), juce::Justification::centredLeft);
-        g.setColour (mint.withMultipliedAlpha (gA)); g.setFont (f.number (12.0f));
-        g.drawText (juce::String (juce::roundToInt (cleanFader.getValue())) + "%", juce::Rectangle<float> (cleanBox.getRight() - 104, cleanBox.getY() + 8, 52, 18), juce::Justification::centredRight);
+        // caja de limpieza de sala: modulo propio con su LED (independiente de Silencios)
+        {
+            const bool cOn = cleanLed.getToggleState();
+            const float cA = cOn ? 1.0f : 0.35f;
+            g.setColour (juce::Colour (0xff0a1016)); g.fillRoundedRectangle (cleanBox, 10.0f);
+            g.setColour (borderLo); g.drawRoundedRectangle (cleanBox, 10.0f, 1.0f);
+            const auto led = juce::Rectangle<float> (8, 8).withCentre ({ cleanBox.getX() + 16, cleanBox.getY() + 17 });
+            if (cOn)
+            {
+                for (int i = 3; i >= 1; --i) { g.setColour (blue.withAlpha (0.12f * (float) (4 - i))); g.fillEllipse (led.expanded ((float) i * 1.5f)); }
+                g.setColour (blue); g.fillEllipse (led);
+            }
+            else
+            {
+                g.setColour (juce::Colour (0xff0a0f14)); g.fillEllipse (led);
+                g.setColour (blue.withAlpha (0.45f)); g.drawEllipse (led, 1.2f);
+            }
+            g.setColour (cOn ? textSoft : dim);
+            drawSpaced (g, T ("LIMPIEZA DE SALA", "ROOM CLEANUP"), { cleanBox.getX() + 28, cleanBox.getY() + 8, 170, 18 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
+            g.setColour (dim.withMultipliedAlpha (cA)); g.setFont (f.ui (11.0f));
+            g.drawText (T ("tipo NS", "NS style"), juce::Rectangle<float> (cleanBox.getX() + 192, cleanBox.getY() + 8, 60, 18), juce::Justification::centredLeft);
+            g.setColour (mint.withMultipliedAlpha (cA)); g.setFont (f.number (12.0f));
+            g.drawText (cOn ? juce::String (juce::roundToInt (cleanFader.getValue())) + "%" : T ("apagada", "off"),
+                        juce::Rectangle<float> (cleanBox.getRight() - 86, cleanBox.getY() + 8, 72, 18), juce::Justification::centredRight);
+        }
 
         // ---- pie
         const float fy = H - 64.0f;
@@ -641,11 +658,13 @@ public:
         ceiling.setBounds (L.x + 271, y0 + 200, 118, 100);
 
         atten.setBounds (G.x + 18, y0 + 46, 112, 108);  fade.setBounds (G.x + 130, y0 + 46, 112, 108);  protect.setBounds (G.x + 242, y0 + 46, 112, 108);
-        cleanBox = { (float) G.x + 18, (float) y0 + 162, 337, 72 };
-        cleanSwitch.setBounds (G.x + 312, y0 + 168, 40, 22);
-        cleanFader.setBounds (G.x + 28, y0 + 198, 317, 28);
-        silenceLabelY = (float) y0 + 244;
-        silenceMode.setBounds (G.x + 18, y0 + 264, 337, 36);
+        // arriba todo lo de Silencios (perillas + modo); abajo la Limpieza de sala con su propio LED
+        silenceLabelY = (float) y0 + 158;
+        silenceMode.setBounds (G.x + 18, y0 + 176, 337, 32);
+        cleanBox = { (float) G.x + 18, (float) y0 + 222, 337, 72 };
+        cleanLed.setBounds (G.x + 22, y0 + 224, 230, 26);
+        cleanSwitch.setBounds (0, 0, 0, 0);
+        cleanFader.setBounds (G.x + 28, y0 + 258, 317, 28);
 
         gear.setBounds ((int) sibPanel.getRight() - 46, y0 + 10, 30, 28);
         gateLed.setBounds ((int) gatePanel.getX() + 10, y0 + 8, 236, 30);
@@ -721,12 +740,13 @@ public:
         latency.setVisible (liveVisible);
 
         // LED de los modulos: apagado = controles en gris
-        const bool gateOn = gateLed.getToggleState(), sibOn = sibLed.getToggleState();
-        if (gateOn != lastGateOn || sibOn != lastSibOn)
+        const bool gateOn = gateLed.getToggleState(), sibOn = sibLed.getToggleState(), cleanOn = cleanLed.getToggleState();
+        if (gateOn != lastGateOn || sibOn != lastSibOn || cleanOn != lastCleanOn)
         {
-            lastGateOn = gateOn; lastSibOn = sibOn;
-            for (auto* c : std::initializer_list<juce::Component*> { &fade, &protect, &cleanSwitch, &cleanFader, &silenceMode })
+            lastGateOn = gateOn; lastSibOn = sibOn; lastCleanOn = cleanOn;
+            for (auto* c : std::initializer_list<juce::Component*> { &fade, &protect, &silenceMode })
                 { c->setEnabled (gateOn); c->setAlpha (gateOn ? 1.0f : 0.35f); }
+            cleanFader.setEnabled (cleanOn); cleanFader.setAlpha (cleanOn ? 1.0f : 0.35f);
             for (auto* c : std::initializer_list<juce::Component*> { &brightness, &rest, &sFader, &tone, &crossfade })
                 { c->setEnabled (sibOn); c->setAlpha (sibOn ? 1.0f : 0.35f); }
             repaint();
@@ -791,9 +811,9 @@ private:
     SoloFader rest, sFader;
     SegmentedChoice silenceMode;
     SwitchControl cleanSwitch;
-    LedToggle gateLed, sibLed;
-    std::unique_ptr<APVTS::ButtonAttachment> gateLedAttachment, sibLedAttachment;
-    bool lastGateOn = true, lastSibOn = true;
+    LedToggle gateLed, sibLed, cleanLed;
+    std::unique_ptr<APVTS::ButtonAttachment> gateLedAttachment, sibLedAttachment, cleanLedAttachment;
+    bool lastGateOn = true, lastSibOn = true, lastCleanOn = true;
     float silenceLabelY = 0.0f;
     juce::String lastAnalyseText;
     juce::Slider cleanFader;
