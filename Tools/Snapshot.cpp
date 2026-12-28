@@ -79,6 +79,9 @@ int main (int argc, char** argv)
                     for (int i = 0; i < block; ++i) b2.setSample (0, i, gX[p + (size_t) i]);
                     gPh.pos = (juce::int64) p; proc->processBlock (b2, m2);
                 }
+                if (auto sr = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_SR", ""); sr.isNotEmpty()) proc->status.sourceRate = sr.getDoubleValue();
+                if (auto cv = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_CONV", ""); cv.isNotEmpty()) proc->status.convertState = cv.getIntValue();
+                if (juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_SROK", "0") == "1") proc->apvts.state.setProperty ("rateNoticeOk", proc->status.sourceRate.load(), nullptr);
                 if (juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_ADV", "0") == "1") proc->apvts.state.setProperty ("showAdvancedS", true, nullptr);
                 if (auto hv = juce::SystemStats::getEnvironmentVariable ("UVP_SNAP_HF", ""); hv.isNotEmpty()) { proc->status.nowBrightness = hv.getFloatValue(); proc->status.liveAutoBrightness = 0.134f; }
                 // UVP_SNAP_SET="sibOn=0,gateOn=0": fija parametros para la foto

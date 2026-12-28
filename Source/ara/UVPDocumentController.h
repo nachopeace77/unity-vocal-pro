@@ -2,6 +2,7 @@
 // Integracion ARA: el plugin ve la pista de voz completa, la analiza en segundo plano
 // y la reproduce con la curva de ganancia aplicada (latencia cero).
 #pragma once
+#include "../dsp/SincResampler.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -33,6 +34,14 @@ public:
     /** Boton ANALIZAR PISTA: vuelve a leer y analizar la toma (hilo de mensajes). */
     void reanalyse() { if (isSampleAccessEnabled()) startAnalysis(); }
 
+    /** Hilo de mensajes: frecuencia del proyecto. Si la toma tiene otra, se convierte UNA vez, entera, en
+        segundo plano (sinc + Kaiser) y se vuelve a analizar ya convertida. */
+    void setProjectRate (double rate);
+    /** Toma convertida a la frecuencia del proyecto (nullptr mientras no este lista o si no hace falta). */
+    std::shared_ptr<const juce::AudioBuffer<float>> getConverted (double& rate) const;
+    /** 0 = no hace falta, 1 = convirtiendo, 2 = convertida. */
+    int getConvertState() const noexcept { return convertState.load(); }
+
 private:
     class AnalysisThread;
 
@@ -46,6 +55,12 @@ private:
 
     mutable juce::SpinLock featuresLock;
     std::shared_ptr<const VocalFeatures> features;
+    std::shared_ptr<const juce::AudioBuffer<float>> converted;   // protegido por featuresLock
+    double convertedRate = 0.0;                                   // protegido por featuresLock
+    std::atomic<double> projectRate { 0.0 };
+    std::atomic<bool> pendingConvert { false };
+    std::atomic<int> convertState { 0 };
+    void setResult (std::shared_ptr<const VocalFeatures>, std::shared_ptr<const juce::AudioBuffer<float>>, double rate);
     std::atomic<int> featuresVersion { 0 };
     std::atomic<bool> analysing { false };
     std::unique_ptr<AnalysisThread> thread;
@@ -69,7 +84,8 @@ public:
 
     /** Hilo de mensajes: entrega un plan nuevo para una fuente. */
     void setPlan (juce::ARAAudioSource* source, std::shared_ptr<const GainPlan> plan,
-                  std::shared_ptr<const VocalFeatures> features);
+                  std::shared_ptr<const VocalFeatures> features,
+                  std::shared_ptr<const juce::AudioBuffer<float>> converted = nullptr, double convertedRate = 0.0);
 
     /** Hilo de audio: opciones de limpieza / escuchar S / bypass del procesador. */
     void setRenderOptions (const RenderOptions& o) noexcept { options = o; }
@@ -88,12 +104,24 @@ private:
     {
         std::unique_ptr<juce::AudioFormatReader> reader;
         SourceRenderer renderer;
+
+        // archivo con otra frecuencia de muestreo que la sesion (p. ej. 44.1 kHz en una sesion de 48 kHz):
+        // se procesa a la frecuencia del archivo y se convierte al reproducir
+        double sourceRate = 0.0;
+        bool resample = false;
+        SincResampler resampler;            // sinc + ventana Kaiser (calidad de conversor profesional)
+        SourceRenderer hostRenderer;        // para la toma ya convertida (a la frecuencia del proyecto)
+        juce::AudioBuffer<float> history;   // muestras ya procesadas, a la frecuencia del archivo
+        juce::int64 historyStart = 0;
+        int historyLength = 0;
     };
 
     struct PlanEntry
     {
         std::shared_ptr<const GainPlan> plan;
         std::shared_ptr<const VocalFeatures> features;
+        std::shared_ptr<const juce::AudioBuffer<float>> converted;   // toma ya convertida (o nullptr)
+        double convertedRate = 0.0;
     };
 
     struct ReadAheadThread : juce::TimeSliceThread { ReadAheadThread() : juce::TimeSliceThread ("UVP read-ahead") { startThread (juce::Thread::Priority::high); } };

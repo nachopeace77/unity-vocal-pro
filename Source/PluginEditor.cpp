@@ -162,6 +162,80 @@ namespace
 }
 
 //==============================================================================
+/** Aviso: la toma tiene otra frecuencia de muestreo que el proyecto (se convierte en calidad profesional). */
+class RateNotice final : public juce::Component
+{
+public:
+    RateNotice()
+    {
+        ok.setButtonText (T ("ACEPTAR", "OK"));
+        LookAndFeel3D::setStyle (ok, "primary");
+        ok.getProperties().set ("fontSize", 14.0f);
+        ok.onClick = [this] { if (onOk) onOk(); };
+        addAndMakeVisible (ok);
+        setInterceptsMouseClicks (true, true);
+    }
+    void setRates (double fileRate, double projectRate)
+    {
+        file = fileRate; project = projectRate;
+        repaint();
+    }
+    std::function<void()> onOk;
+
+    void resized() override
+    {
+        card = getLocalBounds().toFloat().withSizeKeepingCentre (680.0f, 330.0f);
+        ok.setBounds (juce::Rectangle<int> ((int) card.getCentreX() - 110, (int) card.getBottom() - 66, 220, 46));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        const auto& f = Fonts::get();
+        g.fillAll (juce::Colour (0xc0060a0e));
+        // tarjeta
+        g.setColour (juce::Colour (0xff111922)); g.fillRoundedRectangle (card, 14.0f);
+        g.setColour (amber.withAlpha (0.85f)); g.drawRoundedRectangle (card.reduced (0.5f), 14.0f, 1.6f);
+        // icono de aviso
+        const float ix = card.getX() + 38.0f, iy = card.getY() + 34.0f, s = 40.0f;
+        juce::Path tri; tri.addTriangle (ix + s * 0.5f, iy, ix + s, iy + s * 0.88f, ix, iy + s * 0.88f);
+        g.setColour (amber); g.fillPath (tri);
+        g.setColour (juce::Colour (0xff111922)); g.setFont (f.ui (24.0f, true));
+        g.drawText ("!", juce::Rectangle<float> (ix, iy + 6.0f, s, s * 0.8f), juce::Justification::centred);
+        // titulo
+        const float tx = ix + s + 18.0f, tw = card.getRight() - tx - 30.0f;
+        g.setColour (text); g.setFont (f.ui (19.0f, true));
+        g.drawText (T ("FRECUENCIA DE MUESTREO DIFERENTE", "SAMPLE RATE MISMATCH"), juce::Rectangle<float> (tx, iy + 2.0f, tw, 26.0f), juce::Justification::centredLeft);
+        g.setColour (amber); g.setFont (f.ui (15.0f, true));
+        const juce::String arrow = juce::String::fromUTF8 ("\xe2\x86\x92");
+        const juce::String khz = T ("Archivo ", "File ") + juce::String (file / 1000.0, 1) + " kHz   " + arrow + "   "
+                               + T ("Proyecto ", "Project ") + juce::String (project / 1000.0, 1) + " kHz";
+        g.drawText (khz, juce::Rectangle<float> (tx, iy + 28.0f, tw, 22.0f), juce::Justification::centredLeft);
+        // texto
+        const float bx = card.getX() + 38.0f, bw = card.getWidth() - 76.0f;
+        float y = iy + 70.0f;
+        auto line = [&] (const juce::String& t, juce::Colour c, float size, bool strong, float h)
+        {
+            g.setColour (c); g.setFont (f.ui (size, strong));
+            g.drawFittedText (t, juce::Rectangle<int> ((int) bx, (int) y, (int) bw, (int) h), juce::Justification::topLeft, 3, 1.0f);
+            y += h;
+        };
+        const juce::String fk = juce::String (file / 1000.0, 1) + " kHz", pk = juce::String (project / 1000.0, 1) + " kHz";
+        line (T ("La frecuencia de muestreo de esta pista (", "This track's sample rate (") + fk
+              + T (") no coincide con la del proyecto (", ") does not match the project sample rate (") + pk + ").", text, 15.0f, true, 26.0f);
+        line (T ("Unity Vocal Pro realizar\xc3\xa1 una conversi\xc3\xb3n de alta resoluci\xc3\xb3n (filtro sinc con ventana Kaiser) "
+                 "para garantizar una reproducci\xc3\xb3n y un nivelado precisos. La conversi\xc3\xb3n se realiza una sola vez, "
+                 "en segundo plano, y requiere un uso de CPU ligeramente mayor mientras se completa.",
+                 "Unity Vocal Pro will perform a high-resolution conversion (Kaiser-windowed sinc filter) to ensure accurate "
+                 "playback and leveling. The conversion runs once, in the background, and uses slightly more CPU until it completes."),
+              dim.brighter (0.6f), 14.5f, false, 70.0f);
+        line (T ("Recomendaci\xc3\xb3n: para un rendimiento \xc3\xb3ptimo, convierta el archivo a ", "Recommendation: for optimal performance, convert the file to ")
+              + pk + T (" en su DAW antes de procesarlo.", " in your DAW before processing."), dim.brighter (0.25f), 13.5f, false, 22.0f);
+    }
+private:
+    juce::TextButton ok;
+    juce::Rectangle<float> card;
+    double file = 44100.0, project = 48000.0;
+};
+
 class UnityVocalProAudioProcessorEditor::Canvas final : public juce::Component
 {
 public:
@@ -249,6 +323,14 @@ public:
         gear.onClick = [this] { proc.apvts.state.setProperty ("showAdvancedS", gear.getToggleState(), nullptr); resized(); repaint(); };
         gear.setToggleState ((bool) proc.apvts.state.getProperty ("showAdvancedS", false), juce::dontSendNotification);
         addAndMakeVisible (gear);
+
+        // ---- aviso de frecuencia de muestreo distinta (encima de todo)
+        rateNotice.onOk = [this]
+        {
+            proc.apvts.state.setProperty ("rateNoticeOk", proc.status.sourceRate.load(), nullptr);
+            rateNotice.setVisible (false);
+        };
+        addChildComponent (rateNotice);
 
         // ---- analizar
         analyse.setButtonText ("ANALIZAR PISTA");
@@ -390,7 +472,27 @@ public:
         { juce::GlyphArrangement hg; hg.addLineOfText (f.label (14.5f), hdrTxt, 0, 0); infoX += hg.getBoundingBox (0, -1, true).getWidth() + 2.5f * (float) hdrTxt.length() + 14.0f; }
         g.setColour (text);
         g.setFont (f.ui (12.5f, true));
-        g.drawText (trackInfo, juce::Rectangle<float> (infoX, wavePanel.getY() + 12, wavePanel.getX() + 380 - infoX, 26), juce::Justification::centredLeft);
+        if (rateText.isEmpty())
+            g.drawText (trackInfo, juce::Rectangle<float> (infoX, wavePanel.getY() + 12, wavePanel.getX() + 380 - infoX, 26), juce::Justification::centredLeft);
+        else
+        {
+            // duracion  ·  (LED) frecuencia  ·  ARA : el LED titila en naranja mientras convierte y queda verde al terminar
+            const auto font = f.ui (12.5f, true);
+            auto width = [&] (const juce::String& t) { juce::GlyphArrangement ga; ga.addLineOfText (font, t, 0, 0); return ga.getBoundingBox (0, -1, true).getWidth(); };
+            const float cy = wavePanel.getY() + 25.0f;
+            float x = infoX;
+            g.drawText (infoHead, juce::Rectangle<float> (x, cy - 13, width (infoHead) + 2, 26), juce::Justification::centredLeft);
+            x += width (infoHead) + 3.0f;
+            const bool converting = convertState == 1;
+            const juce::Colour led = converting ? amber : mint;
+            const float a = converting ? (blinkOn ? 1.0f : 0.25f) : 1.0f;
+            g.setColour (led.withAlpha (0.25f * a)); g.fillEllipse (x - 3.0f, cy - 7.0f, 14.0f, 14.0f);
+            g.setColour (led.withAlpha (a));         g.fillEllipse (x, cy - 4.0f, 8.0f, 8.0f);
+            x += 14.0f;
+            g.setColour (led); g.drawText (rateText, juce::Rectangle<float> (x, cy - 13, width (rateText) + 2, 26), juce::Justification::centredLeft);
+            x += width (rateText) + 2.0f;
+            g.setColour (text); g.drawText (infoTail, juce::Rectangle<float> (x, cy - 13, width (infoTail) + 2, 26), juce::Justification::centredLeft);
+        }
         auto badge = juce::Rectangle<float> (wavePanel.getX() + 384, wavePanel.getY() + 15, 118, 20);
         g.setColour (juce::Colour (0xff0e2128)); g.fillRoundedRectangle (badge, 5.0f);
         g.setColour (juce::Colour (0xff22434d)); g.drawRoundedRectangle (badge, 5.0f, 1.0f);
@@ -569,6 +671,8 @@ public:
         }
 
         analyse.setBounds (W - 500, H - footerH + 10, 220, 46);
+        rateNotice.setBounds (getLocalBounds());
+        rateNotice.toFront (false);
     }
 
     void refresh()
@@ -597,8 +701,19 @@ public:
         const auto d = proc.getDisplayData();
         if (d != nullptr && st != UnityVocalProAudioProcessor::stateLive)
             info << (int) d->durationSec / 60 << ":" << juce::String ((int) d->durationSec % 60).paddedLeft ('0', 2) << "  " << dot << "  ";
-        info << juce::String (fs / 1000.0, 1) << " kHz  " << dot << "  "
-             << (bound ? "ARA" : (m == Mode::transfer ? "Transfer" : "Live"));
+        const double srcRate = s.sourceRate.load();
+        const int conv = srcRate > 0.0 ? s.convertState.load() : 0;
+        juce::String head = info, rate, tail = juce::String ("  ") + dot + "  " + (bound ? "ARA" : (m == Mode::transfer ? "Transfer" : "Live"));
+        if (srcRate > 0.0)
+            rate = conv == 2 ? juce::String (fs / 1000.0, 1) + " kHz"
+                             : juce::String (srcRate / 1000.0, 1) + juce::String::fromUTF8 (" \xe2\x86\x92 ") + juce::String (fs / 1000.0, 1) + " kHz";
+        info << juce::String (fs / 1000.0, 1) << " kHz" << tail;
+        const bool blink = (juce::Time::getMillisecondCounter() / 450) % 2 == 0;
+        if (head != infoHead || rate != rateText || tail != infoTail || conv != convertState || (conv == 1 && blink != blinkOn))
+        {
+            infoHead = head; rateText = rate; infoTail = tail; convertState = conv; blinkOn = blink;
+            repaint (wavePanel.withHeight (50).toNearestInt());
+        }
         const int latS = s.latencySamples.load();
         const auto lat = T ("LATENCIA ", "LATENCY ") + juce::String (1000.0 * latS / fs, latS == 0 ? 0 : 1) + " ms";
 
@@ -637,6 +752,17 @@ public:
         if (an != analyse.getButtonText()) analyse.setButtonText (an);
         if (enabled != analyse.isEnabled()) { analyse.setEnabled (enabled); analyse.setAlpha (enabled ? 1.0f : 0.4f); }
 
+        // aviso: aparece una vez por pista con otra frecuencia (hasta que se le da OK)
+        {
+            const bool show = srcRate > 0.0 && std::abs ((double) proc.apvts.state.getProperty ("rateNoticeOk", 0.0) - srcRate) > 0.5;
+            if (show != rateNotice.isVisible())
+            {
+                rateNotice.setRates (srcRate, fs);
+                rateNotice.setVisible (show);
+                if (show) rateNotice.toFront (false);
+            }
+        }
+
         if (latency.isVisible() != lastLiveVisible) { lastLiveVisible = latency.isVisible(); repaint (wavePanel.withHeight (50).toNearestInt()); }
         if (info != trackInfo || lat != latencyText)
         {
@@ -674,9 +800,13 @@ private:
     std::unique_ptr<APVTS::SliderAttachment> cleanAttachment;
     juce::TextButton analyse;
     GearButton gear;
+    RateNotice rateNotice;
 
     juce::Rectangle<float> wavePanel, levelPanel, gatePanel, sibPanel, cleanBox, presetFrame;
     juce::String trackInfo, latencyText;
+    juce::String infoHead, rateText, infoTail;   // cabecera con LED de conversion de frecuencia
+    int convertState = 0;
+    bool blinkOn = true;
     bool lastLiveVisible = false;
     int lastBound = -1;
 };

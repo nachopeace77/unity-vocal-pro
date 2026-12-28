@@ -65,6 +65,8 @@ public:
         std::atomic<double> playheadSec { -1.0 };            // cabezal dentro de la toma analizada
         std::atomic<float> nowBrightness { -1.0f };           // brillo de lo que suena ahora (-1 = nada)
         std::atomic<float> liveAutoBrightness { 0.35f };      // brillo calibrado que usa la barra
+        std::atomic<double> sourceRate { 0.0 };              // > 0: la toma tiene otra frecuencia que el proyecto
+        std::atomic<int> convertState { 0 };                  // 0 = no hace falta, 1 = convirtiendo, 2 = convertida
     } status;
 
     /** Lo que dibuja el editor de onda (se arma en el hilo de mensajes). */

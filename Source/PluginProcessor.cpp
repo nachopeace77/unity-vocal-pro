@@ -343,10 +343,18 @@ void UnityVocalProAudioProcessor::updateAraPlans (const AnalysisSettings& s)
     if (renderer == nullptr) { status.state = stateAraWaiting; return; }
 
     bool anyAnalysing = false, anyReady = false;
+    double otherRate = 0.0;
+    bool allConverted = true;
     for (auto* region : renderer->getPlaybackRegions())
     {
         auto* source = dynamic_cast<UVPAudioSource*> (region->getAudioModification()->getAudioSource());
         if (source == nullptr) continue;
+        if (getSampleRate() > 0.0 && std::abs (source->getSampleRate() - getSampleRate()) > 0.5)
+        {
+            otherRate = source->getSampleRate();   // se convierte con sinc + Kaiser (una vez, en segundo plano)
+            source->setProjectRate (getSampleRate());
+            allConverted &= source->getConvertState() == 2;
+        }
         anyAnalysing |= source->isAnalysing();
 
         auto features = source->getFeatures();
@@ -360,10 +368,14 @@ void UnityVocalProAudioProcessor::updateAraPlans (const AnalysisSettings& s)
         publishPlanStatus (*plan);
         publishDisplay (*features, *plan);
         status.autoBrightness = features->autoBrightness;
-        renderer->setPlan (source, std::move (plan), features);
+        double convRate = 0.0;
+        auto conv = source->getConverted (convRate);
+        renderer->setPlan (source, std::move (plan), features, std::move (conv), convRate);
         key.version = source->getFeaturesVersion();
         key.settings = s;
     }
+    status.sourceRate = otherRate;
+    status.convertState = otherRate > 0.0 ? (allConverted ? 2 : 1) : 0;
     status.state = anyAnalysing ? stateAnalysing : (anyReady ? stateReady : stateAraWaiting);
    #else
     juce::ignoreUnused (s);
