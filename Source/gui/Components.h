@@ -48,8 +48,8 @@ inline void drawModule (juce::Graphics& g, juce::Rectangle<float> r, juce::Colou
         {
             juce::GlyphArrangement ga; ga.addLineOfText (f.label (14.0f), title, 0, 0);
             const float tw = ga.getBoundingBox (0, -1, true).getWidth() + 3.0f * (float) title.length();
-            g.setColour (dim);
-            g.setFont (f.ui (12.0f));
+            g.setColour (on ? text : dim);   // blanco para que se lea
+            g.setFont (f.ui (13.0f, true));
             g.drawText (subtitle, hdr.withTrimmedLeft (18 + tw + 10), juce::Justification::centredLeft);
         }
     }
@@ -226,7 +226,6 @@ private:
 };
 
 //==============================================================================
-/** Barra Bright / Dark (como splitS). En el centro = calibrado automatico para esta voz. */
 /** Interruptor del LED de un modulo (encima del LED y del titulo). Lo dibuja drawModule. */
 class LedToggle final : public juce::Button
 {
@@ -505,7 +504,7 @@ public:
         auto inner = r.reduced (10, 12);
         const float colW = inner.getWidth() / 3.0f;
 
-        auto column = [&] (int idx, const juce::String& name, float valueDb, bool isGain)
+        auto column = [&] (int idx, const juce::String& name, float valueDb, bool isGain, float numberDb)
         {
             auto col = juce::Rectangle<float> (inner.getX() + colW * (float) idx, inner.getY(), colW, inner.getHeight());
             g.setColour (muted);
@@ -544,13 +543,14 @@ public:
                 g.setColour (text);
             }
             g.setFont (f.number (12.0f));
-            const juce::String v = valueDb <= -149.0f ? "-inf" : (isGain && valueDb > 0 ? "+" : "") + juce::String (valueDb, 1);
+            // el numero es el promedio de 1/3 de segundo (se lee tranquilo); la barra sigue rapida
+            const juce::String v = numberDb <= -149.0f ? "-inf" : (isGain && numberDb > 0 ? "+" : "") + juce::String (numberDb, 1);
             g.drawText (v.replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")), num, juce::Justification::centred);
         };
 
-        column (0, "IN", inDb, false);
-        column (1, "GAIN", gainDb, true);
-        column (2, "OUT", outDb, false);
+        column (0, "IN", inDb, false, numIn);
+        column (1, "GAIN", gainDb, true, numGain);
+        column (2, "OUT", outDb, false, numOut);
     }
 
 private:
@@ -560,11 +560,24 @@ private:
         smooth (inDb, proc.meterInDb.load());
         smooth (outDb, proc.meterOutDb.load());
         gainDb += 0.4f * (proc.meterGainDb.load() - gainDb);
+
+        // numeros: promedio de energia de 10 lecturas (1/3 s) y se cambian 3 veces por segundo
+        auto pw = [] (float db) { return db <= -149.0f ? 0.0 : std::pow (10.0, db / 10.0); };
+        accIn += pw (proc.meterInDb.load()); accOut += pw (proc.meterOutDb.load()); accGain += proc.meterGainDb.load();
+        if (++accN >= 10)
+        {
+            auto toDb = [] (double p) { return p <= 1.0e-15 ? -150.0f : (float) (10.0 * std::log10 (p)); };
+            numIn = toDb (accIn / accN); numOut = toDb (accOut / accN); numGain = (float) (accGain / accN);
+            accIn = accOut = accGain = 0.0; accN = 0;
+        }
         repaint();
     }
 
     UnityVocalProAudioProcessor& proc;
     float inDb = -150.0f, outDb = -150.0f, gainDb = 0.0f;
+    float numIn = -150.0f, numOut = -150.0f, numGain = 0.0f;
+    double accIn = 0.0, accOut = 0.0, accGain = 0.0;
+    int accN = 0;
 };
 
 //==============================================================================

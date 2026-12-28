@@ -52,10 +52,10 @@ namespace
             g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.0f);
             auto inner = r.reduced (10, 0);
             auto textArea = inner.removeFromRight (170);
-            g.setFont (f.number (11.0f));
+            g.setFont (f.ui (13.0f, true));
             if (inDb > -100.0f)
             {
-                g.setColour (muted);
+                g.setColour (text);
                 g.drawText (fmtDb (inDb), textArea.removeFromLeft (44), juce::Justification::centredRight);
                 g.drawText (arrow, textArea.removeFromLeft (22), juce::Justification::centred);
                 g.setColour (mint);
@@ -63,18 +63,18 @@ namespace
             }
             else
             {
-                g.setColour (muted);
+                g.setColour (text);
                 g.drawText ("analiza la pista", textArea, juce::Justification::centredLeft);
             }
 
-            bar = inner.reduced (6, 0).withSizeKeepingCentre (inner.getWidth() - 12, 8);
+            bar = inner.reduced (6, 0).withSizeKeepingCentre (inner.getWidth() - 12, 8).translated (0, -6.0f);
             g.setColour (track); g.fillRoundedRectangle (bar, 4.0f);
             auto zone = juce::Rectangle<float> (mapX (hMin), bar.getY(), mapX (hMax) - mapX (hMin), bar.getHeight());
             g.setGradientFill (brandGradient (zone.getX(), 0, zone.getRight(), 0));
             g.setOpacity (0.45f); g.fillRoundedRectangle (zone, 4.0f); g.setOpacity (1.0f);
-            g.setColour (dim); g.setFont (f.number (9.0f));
+            g.setColour (text); g.setFont (f.ui (11.5f, true));
             for (int db = -40; db <= 0; db += 10)
-                g.drawText (db == 0 ? juce::String ("0") : fmtDb ((float) db, 0), juce::Rectangle<float> (28, 10).withCentre ({ mapX ((float) db), bar.getBottom() + 8 }), juce::Justification::centred);
+                g.drawText (db == 0 ? juce::String ("0") : fmtDb ((float) db, 0), juce::Rectangle<float> (34, 13).withCentre ({ mapX ((float) db), bar.getBottom() + 11 }), juce::Justification::centred);
 
             auto marker = [&] (float db, juce::Colour c, bool big)
             {
@@ -264,6 +264,8 @@ public:
             addAndMakeVisible (b);
         }
         gateLedAttachment = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, ids::gateOn, gateLed);
+        sFader.slider.getProperties().set ("letter", "S");   // la S en el circulito, como splitS
+        rest.slider.getProperties().set ("led", theme::cyan.toString());   // Resto = cian, como la parte de abajo de la barra Bright/Dark
         sibLedAttachment  = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, ids::sibOn, sibLed);
 
         applyLanguage();
@@ -350,30 +352,49 @@ public:
             g.fillPath (vp);
         }
         g.setColour (juce::Colour (0xffc8d3de));
-        drawSpaced (g, "ARA VOCAL LEVELER  " + dot + "  SOFT GATE  " + dot + "  SIBILANCE", { 88, 52, 320, 14 }, f.label (10.0f), 3.0f, juce::Justification::centredLeft);
+        drawSpaced (g, "VOCAL LEVELER  " + dot + "  SOFT GATE  " + dot + "  SIBILANCE", { 88, 52, 320, 14 }, f.label (10.0f), 3.0f, juce::Justification::centredLeft);
 
-        g.setColour (juce::Colour (0xff1f2b39)); g.fillRect (W - 188.0f, 18.0f, 1.0f, 36.0f);
-        g.setColour (juce::Colour (0xffc8d3de));
-        drawSpaced (g, "DESIGNED BY", { W - 180, 12, 154, 12 }, f.label (9.5f), 3.0f, juce::Justification::centredRight);
+        // ---- firma: copia a escala de la de Unity Flow (mismas proporciones, letra y espaciado).
+        //      Unity Flow: ventana de 820 px; aqui se escala por k para la cabecera de Unity Vocal Pro.
         {
-            juce::GlyphArrangement sig; sig.addLineOfText (f.signature (32.0f), "Nacho Peace", 0, 0);
-            const auto bb = sig.getBoundingBox (0, -1, true);
-            sig.moveRangeOfGlyphs (0, -1, W - 28.0f - bb.getRight(), 54.0f);
-            g.setGradientFill (brandGradient (W - 28.0f - bb.getWidth(), 0, W - 28.0f, 0));
-            sig.draw (g);
+            const float k = 1.3f;
+            auto ux = [&] (float x) { return W - (820.0f - x) * k; };   // x de Unity Flow -> x aqui (anclado a la derecha)
+            g.setColour (juce::Colours::white.withAlpha (0.08f));
+            g.fillRect (W - 188.0f, 14.0f * k, 1.0f, 28.0f * k);   // a la derecha del boton de encendido
+
+            g.setFont (juce::Font (juce::FontOptions (f.brandSemi).withHeight (7.5f * 1.2f * k).withKerningFactor (0.34f)));
+            g.setColour (juce::Colour (0xff7c8696));
+            g.drawText ("DESIGNED BY", juce::Rectangle<float> (ux (680.0f), 8.0f * k, 118.0f * k, 10.0f * k), juce::Justification::centredRight, false);
+
+            const auto sigFont = f.signature (24.0f * 1.2f * k);
+            juce::GlyphArrangement sg; sg.addLineOfText (sigFont, "Nacho Peace", 0, 0);
+            const float sw = sg.getBoundingBox (0, -1, true).getWidth();
+            const float right = ux (799.0f);
+            g.setGradientFill (brandGradient (right - sw, 0, right, 0));
+            g.setFont (sigFont);
+            g.drawText ("Nacho Peace", juce::Rectangle<float> (ux (660.0f), 15.0f * k, 139.0f * k, 32.0f * k), juce::Justification::centredRight, false);
+
+            juce::Path swash;
+            swash.startNewSubPath (ux (712.0f), 46.0f * k);
+            swash.cubicTo (ux (738.0f), 43.5f * k, ux (764.0f), 48.0f * k, ux (801.0f), 44.0f * k);
+            g.setGradientFill (juce::ColourGradient (mint.withAlpha (0.0f), ux (712.0f), 0, blue.withAlpha (0.75f), ux (801.0f), 0, false));
+            g.strokePath (swash, juce::PathStrokeType (1.1f * k, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
         // ---- panel del editor de onda
         drawModule (g, wavePanel, {}, {}, {});
-        g.setColour (muted);
-        drawSpaced (g, T ("PISTA", "TRACK") + "  " + dot + "  LEAD VOX", { wavePanel.getX() + 14, wavePanel.getY() + 12, 140, 26 }, f.label (13.0f), 3.0f, juce::Justification::centredLeft);
-        g.setColour (dim);
-        g.setFont (f.number (11.0f));
-        g.drawText (trackInfo, juce::Rectangle<float> (wavePanel.getX() + 158, wavePanel.getY() + 12, 220, 26), juce::Justification::centredLeft);
+        g.setColour (text);
+        const juce::String hdrTxt = T ("PISTA", "TRACK") + "  " + dot + "  LEAD VOX";
+        drawSpaced (g, hdrTxt, { wavePanel.getX() + 14, wavePanel.getY() + 12, 200, 26 }, f.label (14.5f), 2.5f, juce::Justification::centredLeft);
+        float infoX = wavePanel.getX() + 14;
+        { juce::GlyphArrangement hg; hg.addLineOfText (f.label (14.5f), hdrTxt, 0, 0); infoX += hg.getBoundingBox (0, -1, true).getWidth() + 2.5f * (float) hdrTxt.length() + 14.0f; }
+        g.setColour (text);
+        g.setFont (f.ui (12.5f, true));
+        g.drawText (trackInfo, juce::Rectangle<float> (infoX, wavePanel.getY() + 12, wavePanel.getX() + 380 - infoX, 26), juce::Justification::centredLeft);
         auto badge = juce::Rectangle<float> (wavePanel.getX() + 384, wavePanel.getY() + 15, 118, 20);
         g.setColour (juce::Colour (0xff0e2128)); g.fillRoundedRectangle (badge, 5.0f);
         g.setColour (juce::Colour (0xff22434d)); g.drawRoundedRectangle (badge, 5.0f, 1.0f);
-        g.setColour (mint); g.setFont (f.number (10.5f));
+        g.setColour (mint); g.setFont (f.ui (11.5f, true));
         g.drawText (latencyText, badge, juce::Justification::centred);
 
         // leyenda (en Live su lugar lo ocupa el selector Mezcla / Grabacion)
@@ -381,7 +402,7 @@ public:
         {
             float lx = wavePanel.getRight() - 14.0f;
             const std::pair<juce::String, juce::Colour> items[] = { { T ("Ganancia", "Gain"), mint }, { T ("Silencio suave", "Soft silence"), silence }, { "S", amber }, { T ("Voz", "Vocal"), cyan } };
-            g.setFont (f.ui (11.5f));
+            g.setFont (f.ui (12.5f, true));
             for (auto& it : items)
             {
                 const juce::String name = it.first;
@@ -389,7 +410,7 @@ public:
                 juce::GlyphArrangement lg; lg.addLineOfText (g.getCurrentFont(), name, 0, 0);
                 const float tw = lg.getBoundingBox (0, -1, true).getWidth();
                 lx -= tw;
-                g.setColour (muted);
+                g.setColour (text);
                 g.drawText (name, juce::Rectangle<float> (lx, wavePanel.getY() + 16, tw + 2, 24), juce::Justification::centredLeft);
                 lx -= 20.0f;
                 g.setColour (it.second);
@@ -403,7 +424,31 @@ public:
         drawModule (g, gatePanel, blue, T ("SILENCIOS Y RUIDO", "SILENCE & NOISE"), {}, gateLed.getToggleState());
         g.setColour (dim); g.setFont (f.ui (12.0f));
         g.drawText (T ("huella de ruido: auto", "noise print: auto"), juce::Rectangle<float> (gatePanel.getX(), gatePanel.getY() + 14, gatePanel.getWidth() - 18, 18), juce::Justification::centredRight);
-        drawModule (g, sibPanel, amber, "S " + dot + " " + T ("SIBILANCIAS", "SIBILANCE"), sibLed.getToggleState() ? "auto" : T ("apagado", "off"), sibLed.getToggleState());
+        juce::String sibSub;
+        {
+            // cuantas S encontro en la toma (solo con la toma analizada)
+            const int nS = proc.status.sibilants.load();
+            if (! sibLed.getToggleState()) sibSub = T ("apagado", "off");
+            else if (nS > 0 && proc.status.state.load() == UnityVocalProAudioProcessor::stateReady) sibSub = juce::String (nS) + " S";
+        }
+        drawModule (g, sibPanel, amber, "S " + dot + " " + T ("SIBILANCIAS", "SIBILANCE"), sibSub, sibLed.getToggleState());
+
+        // escala compartida entre Resto y S, como splitS: 12 6 0 6 12 24 inf
+        {
+            const auto rb = rest.getBounds().toFloat(), sb = sFader.getBounds().toFloat();
+            const float x = (rb.getCentreX() + sb.getCentreX()) * 0.5f;
+            const float sy = rb.getY() + (float) rest.slider.getY();
+            g.setFont (f.number (11.5f));
+            for (double v : { 12.0, 6.0, 0.0, -6.0, -12.0, -24.0, -60.0 })
+            {
+                const float y = sy + (float) rest.slider.getPositionOfValue (v);
+                g.setColour ((v == 0.0 ? textSoft : dim).withMultipliedAlpha (sibLed.getToggleState() ? 1.0f : 0.35f));
+                const bool inf = v <= -60.0;
+                const juce::String txt = inf ? juce::String::fromUTF8 ("\xe2\x88\x9e") : juce::String ((int) std::abs (v));
+                g.setFont (inf ? f.ui (20.0f) : f.number (11.5f));
+                g.drawText (txt, juce::Rectangle<float> (x - 14, y - (inf ? 11.0f : 7.0f), 28, inf ? 20.0f : 14.0f), juce::Justification::centred);
+            }
+        }
         const float gA = gateLed.getToggleState() ? 1.0f : 0.35f;   // modulo apagado: textos en gris
         g.setColour (textSoft.withMultipliedAlpha (gA));
         drawSpaced (g, T ("SILENCIOS", "SILENCES"), { gatePanel.getX() + 18 + (gatePanel.getWidth() - 373) * 0.5f, silenceLabelY, 200, 16 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
@@ -486,7 +531,7 @@ public:
         const int y0 = modulesY;
 
         autoGain.setBounds ((int) levelPanel.getRight() - 112, y0 + 12, 94, 26);
-        levelBar.setBounds (L.x + 18, y0 + 48, 430, 34);
+        levelBar.setBounds (L.x + 18, y0 + 46, 430, 42);
         mainKnob.setBounds (L.x + 18, y0 + 104, 176, 196);   // centrada entre las dos filas de perillas
         amount.setBounds (L.x + 212, y0 + 92, 118, 100);   speed.setBounds (L.x + 330, y0 + 92, 118, 100);
         peaks.setBounds (L.x + 212, y0 + 200, 118, 100);   ceiling.setBounds (L.x + 330, y0 + 200, 118, 100);

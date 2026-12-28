@@ -74,7 +74,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     auto level = std::make_unique<AudioProcessorParameterGroup> ("level", "Nivel", "|");
     level->addChild (std::make_unique<AudioParameterBool> (ParameterID { ids::autoGain, 1 }, "Auto Gain", false));
     level->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::target, 1 }, "Objetivo",
-        NormalisableRange<float> (-30.0f, -3.0f, 0.1f), -10.5f, attr ([] (float v, int) { return String (v, 1) + " dB RMS"; })));
+        NormalisableRange<float> (-30.0f, -3.0f, 0.1f), -13.5f, attr ([] (float v, int) { return String (v, 1) + " dB RMS"; })));
     level->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::output, 1 }, "Salida",
         NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f, attr (sdb)));
     level->addChild (std::make_unique<AudioParameterFloat> (ParameterID { ids::amount, 1 }, "Cantidad",

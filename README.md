@@ -69,4 +69,4 @@ Resources/                logo y fuentes (licencia OFL)
 
 Construido con [JUCE](https://juce.com) (AGPLv3 o licencia comercial). Mientras el repositorio sea
 público y abierto, la AGPLv3 lo cubre. **Para vender el plugin con código cerrado hace falta una
-licencia comercial de JUCE.** ARA SDK © Celemony (Apache 2.0). Fuentes Barlow, JetBrains Mono y Great Vibes bajo SIL Open Font License (ver `Resources/fonts`).
+licencia comercial de JUCE.** ARA SDK © Celemony (Apache 2.0). Fuentes Barlow, Inter, JetBrains Mono y Allura bajo SIL Open Font License (ver `Resources/fonts`).

@@ -18,7 +18,7 @@ inline const juce::Colour track     { 0xff1a2531 };
 inline const juce::Colour blue      { 0xff3ba8ff };
 inline const juce::Colour cyan      { 0xff3bc4ee };
 inline const juce::Colour mint      { 0xff2ef2c9 };
-inline const juce::Colour amber     { 0xfff5b544 };
+inline const juce::Colour amber     { 0xfff48442 };   // naranja de las S (cercano al de splitS)
 inline const juce::Colour text      { 0xffe8eef5 };
 inline const juce::Colour textSoft  { 0xfff2f6fa };
 inline const juce::Colour muted     { 0xffdbe4ed };
@@ -54,7 +54,7 @@ private:
         bold      = load (BinaryData::BarlowBold_ttf, BinaryData::BarlowBold_ttfSize);
         condensed = load (BinaryData::InterSemiBold_ttf, BinaryData::InterSemiBold_ttfSize);
         mono      = load (BinaryData::JetBrainsMono_ttf, BinaryData::JetBrainsMono_ttfSize);
-        script    = load (BinaryData::GreatVibesRegular_ttf, BinaryData::GreatVibesRegular_ttfSize);
+        script    = load (BinaryData::AlluraRegular_ttf, BinaryData::AlluraRegular_ttfSize);   // firma: misma letra que Unity Flow
     }
 };
 

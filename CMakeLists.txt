@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(UNITY_VOCAL_PRO VERSION 0.1.2)
+project(UNITY_VOCAL_PRO VERSION 0.1.3)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -57,7 +57,7 @@ juce_add_binary_data(UnityVocalProData
         Resources/fonts/Barlow-Bold.ttf
         Resources/fonts/BarlowCondensed-SemiBold.ttf
         Resources/fonts/JetBrainsMono.ttf
-        Resources/fonts/GreatVibes-Regular.ttf
+        Resources/fonts/Allura-Regular.ttf
         Resources/fonts/Inter-Medium.ttf
         Resources/fonts/Inter-SemiBold.ttf)
 

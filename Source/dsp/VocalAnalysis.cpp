@@ -378,15 +378,16 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     for (size_t i = 0; i < n; ++i) levelDb[i] = staticDb + dyn[i] + outDb;
     zeroPhaseSmooth (levelDb, onePoleAlpha (hopMs, std::max (5.0f, s.smoothingMs)));
 
-    // ---- 4b) silabas que saltan: con la ganancia ya puesta, una silaba (60 ms) que queda por
-    //          encima del nivel de salida se baja (solo ganancia, con anticipo y sin bombeo).
-    //          "Picos" decide cuanto: 50 % quita ~70 % del salto, 100 % lo quita entero.
+    // ---- 4b) silabas que saltan: con la ganancia ya puesta, una silaba (30 ms, por energia) que
+    //          queda por encima del nivel de salida se baja (solo ganancia, con anticipo y sin bombeo).
+    //          Nivela el volumen de cada silaba y deja los picos naturales (no recorta picos sueltos).
+    //          "Picos": 50 % la deja justo en el nivel de salida; 100 % la deja 1 dB por debajo.
     if (s.peaks > 0.0f)
     {
         const float outRef = ref + staticDb + outDb;
-        const float knee = 1.0f;
-        const float amountS = std::min (1.0f, s.peaks * 1.4f);
-        const auto Ls = windowedLevel (power, tonal, std::max (2, msToFrames (60.0f)));
+        const float knee = 1.0f - 2.0f * s.peaks;
+        const float amountS = std::min (1.0f, s.peaks * 2.0f);
+        const auto Ls = windowedLevel (power, tonal, std::max (2, msToFrames (30.0f)));
         std::vector<float> red (n, 0.0f);
         float holdR = 0.0f;
         for (size_t i = 0; i < n; ++i)
@@ -416,17 +417,12 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     for (size_t i = 0; i < n; ++i) sibDb[i] = sib[i] ? s.sGainDb : s.restGainDb;
     boxSmooth (sibDb, std::max (1, msToFrames (s.crossfadeMs)) + 1);
 
-    // ---- 6) techo de picos: solo baja la ganancia donde el pico pasaria del techo.
-    //         Dos techos: el absoluto (perilla, dBFS) y otro que sigue al nivel de salida
-    //         (kPeakCrestDb sobre la voz tipica). Asi la voz queda igual de pareja con cualquier
-    //         objetivo o con AUTO GAIN: antes solo con objetivos altos los picos llegaban al techo.
+    // ---- 6) techo de picos (seguridad, en dBFS): solo baja la ganancia donde el pico pasaria del techo.
+    //         El emparejado lo hacen las etapas 4 y 4b por energia; el techo no da forma a la voz.
     {
-        const float meterRef = s.meterTargetDb > -999.0f ? s.meterTargetDb : ref + staticDb + outDb;
-        const float relCeiling = meterRef + kPeakCrestDb;
-        const float ceiling = std::min (s.peakCeilingDb, relCeiling);
         std::vector<float> red (n, 0.0f);
         for (size_t i = 0; i < n; ++i)
-            red[i] = std::min (0.0f, ceiling - (f.frames[i].peakDb + levelDb[i] + sibDb[i]));
+            red[i] = std::min (0.0f, s.peakCeilingDb - (f.frames[i].peakDb + levelDb[i] + sibDb[i]));
         std::vector<float> wide (red);
         const int r = 3;
         for (size_t i = 0; i < n; ++i)
@@ -529,8 +525,7 @@ GainPlan computePlan (const VocalFeatures& f, const AnalysisSettings& s)
     // Peace Monitor) marque exactamente el objetivo sobre la voz procesada.
     const float inMeter = typicalMeterReading (f, nullptr);
     const float wanted = s.autoGain ? inMeter + s.outputDb : s.targetDb;
-    AnalysisSettings s1 = s;
-    s1.meterTargetDb = wanted;   // el techo que sigue al nivel se mide desde lo que marcara el medidor
+    const AnalysisSettings& s1 = s;
 
     auto plan = computePlanOnce (f, s1);
     if (! plan.referenceFound) return plan;

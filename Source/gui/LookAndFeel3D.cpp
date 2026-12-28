@@ -163,7 +163,6 @@ void LookAndFeel3D::drawLinearSlider (juce::Graphics& g, int x, int y, int w, in
         g.setColour (juce::Colours::white.withAlpha (0.35f));
         if (vertical) g.drawHorizontalLine ((int) cap.getY() + 1, cap.getX() + 4, cap.getRight() - 4);
         else          g.drawVerticalLine ((int) cap.getX() + 1, cap.getY() + 4, cap.getBottom() - 4);
-        // linea LED central
         juce::Rectangle<float> line = vertical ? juce::Rectangle<float> (cap.getX() + 6, cap.getCentreY() - 1, cap.getWidth() - 12, 2)
                                                : juce::Rectangle<float> (cap.getCentreX() - 1, cap.getY() + 5, 2, cap.getHeight() - 10);
         for (int i = 3; i >= 1; --i) { g.setColour (ledC.withAlpha (0.10f * (float) (4 - i))); g.fillRoundedRectangle (line.expanded ((float) i * 1.5f), 2.0f); }
@@ -176,58 +175,45 @@ void LookAndFeel3D::drawLinearSlider (juce::Graphics& g, int x, int y, int w, in
 
     if (style == juce::Slider::LinearVertical && props.contains ("meterPos"))
     {
-        // barra Bright/Dark estilo splitS: el brillo de lo que suena llena la propia ranura,
-        // azul hasta el umbral (resto) y naranja por encima (S)
-        // proporcion de splitS: ranura fina y alta (12 px), tirador fino que no tapa la barra
-        const auto slot = juce::Rectangle<float> (b.getCentreX() - 6, b.getY() + 4, 12, b.getHeight() - 8);
-        g.setColour (juce::Colour (0xff05080b));
-        g.fillRoundedRectangle (slot, 6.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.06f));
-        g.drawRoundedRectangle (slot.translated (0, 1), 6.0f, 1.0f);
+        // barra Bright/Dark como splitS: ranura ancha redondeada; cian bajo el tirador (voz),
+        // naranja encima (lo que pasa como S); tirador = linea blanca
         const float mp = (float) (double) props["meterPos"];
+        const auto slot = juce::Rectangle<float> (b.getCentreX() - 7, b.getY() + 4, 14, b.getHeight() - 8);
+        g.setColour (juce::Colour (0xff2b343d)); g.fillRoundedRectangle (slot, 7.0f);
         if (mp >= 0.0f)
         {
-            auto bar = slot.reduced (2.0f).withTop (juce::jlimit (slot.getY() + 2.0f, slot.getBottom() - 2.0f, b.getY() + mp));
-            auto restPart = bar.withTop (juce::jmax (bar.getY(), pos));
-            auto sPart = bar.withBottom (juce::jmax (bar.getY(), juce::jmin (bar.getBottom(), pos)));
-            g.setColour (cyan.withAlpha (0.25f)); g.fillRoundedRectangle (restPart.expanded (2.0f), 5.0f);
-            g.setColour (cyan); g.fillRoundedRectangle (restPart, 4.0f);
-            if (sPart.getHeight() > 0.5f)
+            const float top = juce::jlimit (slot.getY(), slot.getBottom(), b.getY() + mp);
+            g.setColour (cyan); g.fillRoundedRectangle (slot.withTop (juce::jmax (top, pos)), 7.0f);
+            if (top < pos)
             {
-                g.setColour (amber.withAlpha (0.35f)); g.fillRoundedRectangle (sPart.expanded (2.0f), 5.0f);
-                g.setColour (amber); g.fillRoundedRectangle (sPart, 4.0f);
+                g.setColour (amber);
+                g.fillRoundedRectangle (slot.withTop (top).withBottom (pos), 7.0f);
+                g.fillRect (slot.getX(), juce::jmax (top + 7.0f, pos - 7.0f), slot.getWidth(), pos - juce::jmax (top + 7.0f, pos - 7.0f));
             }
         }
-        if (props.contains ("meterPeak"))
-        {
-            const float pk = (float) (double) props["meterPeak"];
-            if (pk >= 0.0f)
-            {
-                const float y = juce::jlimit (slot.getY() + 2.0f, slot.getBottom() - 4.0f, b.getY() + pk);
-                g.setColour (y < pos ? amber : cyan);
-                g.fillRoundedRectangle (slot.getX() + 2.0f, y - 1.0f, slot.getWidth() - 4.0f, 2.0f, 1.0f);
-            }
-        }
-        // umbral: tirador fino como el de splitS (una linea clara un poco mas ancha que la ranura),
-        // asi la barra se ve entera por encima y por debajo
-        {
-            const auto cap = juce::Rectangle<float> (slot.getX() - 7, pos - 2.0f, slot.getWidth() + 14, 4.0f);
-            juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 6, { 0, 2 }).drawForPath (g, [&] { juce::Path p; p.addRoundedRectangle (cap, 2.0f); return p; }());
-            g.setColour (juce::Colour (0xffe9eef2)); g.fillRoundedRectangle (cap, 2.0f);
-            g.setColour (led.withAlpha (0.9f)); g.fillRoundedRectangle (cap.reduced (5.0f, 1.25f), 1.0f);
-        }
+        const auto cap = juce::Rectangle<float> (slot.getX() - 10, pos - 2.0f, slot.getWidth() + 20, 4.0f);
+        juce::DropShadow (juce::Colours::black.withAlpha (0.55f), 5, { 0, 2 }).drawForPath (g, [&] { juce::Path pp; pp.addRoundedRectangle (cap, 2.0f); return pp; }());
+        g.setColour (juce::Colour (0xfff2f4f6)); g.fillRoundedRectangle (cap, 2.0f);
     }
     else if (style == juce::Slider::LinearVertical)
     {
-        const auto slot = juce::Rectangle<float> (b.getCentreX() - 3, b.getY() + 4, 6, b.getHeight() - 8);
-        g.setColour (juce::Colour (0xff05080b));
-        g.fillRoundedRectangle (slot, 3.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.05f));
-        g.drawRoundedRectangle (slot.translated (0, 1), 3.0f, 1.0f);
-        const auto fill = slot.withTop (pos);
-        g.setColour (led.withAlpha (0.55f));
-        g.fillRoundedRectangle (fill, 3.0f);
-        metalCap (juce::Rectangle<float> (b.getX() + 6, pos - 17, b.getWidth() - 12, 34), true, led);
+        // faders Resto / S como splitS: riel fino gris arriba, barra gruesa de color abajo y
+        // tirador redondo del mismo color (el de S lleva la letra S)
+        const float cx = b.getCentreX();
+        const float top = b.getY() + 12, bot = b.getBottom() - 12;
+        g.setColour (juce::Colour (0xff3a4552)); g.fillRoundedRectangle (cx - 1.5f, top - 8, 3.0f, pos - top + 8, 1.5f);
+        g.setColour (led); g.fillRoundedRectangle (cx - 5.5f, pos, 11.0f, bot - pos + 6, 5.5f);
+        auto knob = juce::Rectangle<float> (26, 26).withCentre ({ cx, pos });
+        juce::Path kp; kp.addEllipse (knob);
+        juce::DropShadow (juce::Colours::black.withAlpha (0.55f), 8, { 0, 3 }).drawForPath (g, kp);
+        g.setColour (led); g.fillEllipse (knob);
+        g.setColour (juce::Colours::white.withAlpha (0.18f)); g.drawEllipse (knob.reduced (0.5f), 1.0f);
+        if (props.contains ("letter"))
+        {
+            g.setColour (juce::Colour (0xfff6f1ea).withAlpha (0.95f));
+            g.setFont (Fonts::get().heavy (15.0f));
+            g.drawText (props["letter"].toString(), knob.translated (0, 0.5f), juce::Justification::centred);
+        }
     }
     else
     {

@@ -176,11 +176,11 @@ void WaveformView::paintContent (juce::Graphics& g)
         g.fillPath (dashed);
         const auto tag = T ("ENTRADA ", "INPUT ") + juce::String (d.inputDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92"))
                        + juce::String::fromUTF8 ("  \xe2\x86\x92  ") + T ("SALIDA ", "OUTPUT ") + juce::String (d.outputDb, 1).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB RMS";
-        auto tagR = juce::Rectangle<float> (plot.getRight() - 262, r.getBottom() - 28, 258, 18);
+        auto tagR = juce::Rectangle<float> (plot.getRight() - 314, r.getBottom() - 30, 310, 21);
         g.setColour (well.withAlpha (0.85f));
         g.fillRoundedRectangle (tagR, 4.0f);
         g.setColour (text);
-        g.setFont (f.number (11.0f));
+        g.setFont (f.ui (12.5f, true));
         g.drawText (tag, tagR, juce::Justification::centred);
     }
 
@@ -230,20 +230,20 @@ void WaveformView::paintContent (juce::Graphics& g)
         {
             juce::String t = T ("RUIDO ", "NOISE ") + juce::String (d.silenceDb, 0).replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92")) + " dB";
             if (d.cleanOn) t << "  " << juce::String::fromUTF8 ("\xc2\xb7") << "  " << T ("LIMPIO", "CLEAN");
-            const auto font = f.label (10.5f);
+            const auto font = f.label (12.5f);
             juce::GlyphArrangement ga; ga.addLineOfText (font, t, 0, 0);
             const float w = ga.getBoundingBox (0, -1, true).getWidth() + 2.0f * (float) t.length() + 14.0f;
             const float x = juce::jlimit (plot.getX(), plot.getRight() - w, colX (bestC + bestLen / 2) - w * 0.5f);
-            auto chip = juce::Rectangle<float> (x, r.getBottom() - 28, w, 18);
+            auto chip = juce::Rectangle<float> (x, r.getBottom() - 30, w, 21);
             g.setColour (well.withAlpha (0.85f)); g.fillRoundedRectangle (chip, 4.0f);
-            g.setColour (muted);
+            g.setColour (text);
             drawSpaced (g, t, chip, font, 2.0f, juce::Justification::centred);
         }
     }
 
     // ---- regla de tiempo
-    g.setColour (dim);
-    g.setFont (f.number (10.0f));
+    g.setColour (text);
+    g.setFont (f.ui (12.0f, true));
     const int ticks = 8;
     for (int i = 0; i < ticks; ++i)
     {
