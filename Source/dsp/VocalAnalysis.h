@@ -23,6 +23,7 @@ struct FrameFeature
 {
     float rmsDb = -150.0f;    // dB RMS del bloque (sin +3 dB)
     float peakDb = -150.0f;   // dBFS
+    float loudDb = -150.0f;   // energia con ponderacion K (la de LUFS): el volumen como lo siente el oido
     float hfRatio = 0.0f;     // brillo: energia sobre 4 kHz / energia total
     float flatness = 0.0f;    // ruido: planitud espectral entre 4 y 16 kHz (0 tonal .. 1 ruido)
 };
@@ -34,6 +35,7 @@ struct VocalFeatures
     int64_t numSamples = 0;
     std::vector<FrameFeature> frames; // el bloque i cubre [i*hop, i*hop + 2*hop)
     float noiseFloorDb = -90.0f;
+    float sibGateDb = -88.0f;         // nivel minimo para que un bloque pueda ser S
     float autoBrightness = 0.35f;     // umbral de brillo calibrado solo con esta voz
     std::vector<float> noiseProfile;  // magnitud por banda (N = 1024) medida en los silencios
 };
@@ -126,7 +128,7 @@ inline float brightnessAt (const VocalFeatures& f, int64_t sample, int num) noex
     const auto a = (size_t) (sample / f.hop), b = (size_t) ((sample + std::max (1, num)) / f.hop) + 1;
     float best = 0.0f;
     for (size_t i = a; i < b && i < f.frames.size(); ++i)
-        if (f.frames[i].rmsDb > f.noiseFloorDb + 2.0f && f.frames[i].rmsDb > -86.0f)
+        if (f.frames[i].rmsDb > f.sibGateDb)
             best = std::max (best, f.frames[i].hfRatio);
     return best;
 }

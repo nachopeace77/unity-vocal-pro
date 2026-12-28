@@ -121,6 +121,38 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
     }
     juce::ignoreUnused (hannPow);
 
+    // ---- volumen percibido: ponderacion K (ITU BS.1770, la misma de LUFS), bloque a bloque.
+    //      Una parte mas brillante suena mas fuerte aunque el RMS plano diga lo mismo: el nivelado
+    //      se decide con esta medida para que lo que se OYE mas fuerte se baje.
+    {
+        const double pi = 3.14159265358979;
+        double K = std::tan (pi * 1681.974450955533 / sampleRate);
+        const double Vh = std::pow (10.0, 3.999843853973347 / 20.0), Vb = std::pow (Vh, 0.4996667741545416);
+        const double Q1 = 0.7071752369554196;
+        double a0 = 1.0 + K / Q1 + K * K;
+        const double b10 = (Vh + Vb * K / Q1 + K * K) / a0, b11 = 2.0 * (K * K - Vh) / a0, b12 = (Vh - Vb * K / Q1 + K * K) / a0;
+        const double a11 = 2.0 * (K * K - 1.0) / a0, a12 = (1.0 - K / Q1 + K * K) / a0;
+        K = std::tan (pi * 38.13547087602444 / sampleRate);
+        const double Q2 = 0.5003270373238773;
+        a0 = 1.0 + K / Q2 + K * K;
+        const double a21 = 2.0 * (K * K - 1.0) / a0, a22 = (1.0 - K / Q2 + K * K) / a0;
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0, u1 = 0, u2 = 0, z1 = 0, z2 = 0, acc = 0.0;
+        int cnt = 0; size_t fr = 0;
+        for (int64_t i = 0; i < numSamples && fr < numFrames; ++i)
+        {
+            if ((i & 0xFFFFF) == 0 && shouldExit && shouldExit())
+                return {};
+            const double x = mono[i];
+            const double y = b10 * x + b11 * x1 + b12 * x2 - a11 * y1 - a12 * y2;
+            x2 = x1; x1 = x; y2 = y1; y1 = y;
+            const double z = y - 2.0 * u1 + u2 - a21 * z1 - a22 * z2;
+            u2 = u1; u1 = y; z2 = z1; z1 = z;
+            acc += z * z;
+            if (++cnt == hop) { f.frames[fr++].loudDb = powerToDb (acc / cnt); acc = 0.0; cnt = 0; }
+        }
+        if (cnt > 0 && fr < numFrames) f.frames[fr].loudDb = powerToDb (acc / cnt);
+    }
+
     // piso de ruido: percentil 10 de los bloques con senal, y nunca mas de 20 dB bajo la mediana
     std::vector<float> levels;
     levels.reserve (numFrames);
@@ -132,7 +164,12 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
         auto p10 = levels; auto med = levels;
         std::nth_element (p10.begin(), p10.begin() + (long) (p10.size() / 10), p10.end());
         std::nth_element (med.begin(), med.begin() + (long) (med.size() / 2), med.end());
-        f.noiseFloorDb = std::min (p10[p10.size() / 10], med[med.size() / 2] - 20.0f);
+        const float medDb = med[med.size() / 2];
+        f.noiseFloorDb = std::min (p10[p10.size() / 10], medDb - 20.0f);
+        // Compuerta de las S. Si la toma casi no tiene silencio (dobles, coros, clips editados) el
+        // "piso" cae dentro de la voz suave y se botaban las S suaves (2 Vox: 5 de cada 10). En ese
+        // caso se mide desde la voz: 32 dB bajo su nivel tipico (comparado con splitS en 5 voces).
+        f.sibGateDb = std::max (-86.0f, f.noiseFloorDb < medDb - 21.0f ? f.noiseFloorDb + 2.0f : medDb - 32.0f);
     }
 
     // ---- calibracion automatica de las S (como splitS): el brillo de la voz y el de las S
@@ -311,8 +348,10 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     for (size_t i = 0; i < n; ++i)
     {
         const auto& ff = f.frames[i];
-        sib[i] = (ff.rmsDb > f.noiseFloorDb + 2.0f && ff.rmsDb > -86.0f
-                  && ff.hfRatio > bThr && ff.flatness > fThr) ? 1 : 0;
+        // una S muy brillante (mas de 1.6 veces el umbral) cuenta aunque sea "silbada" (poco ruidosa),
+        // como en splitS; las demas tienen que ser brillantes Y ruidosas
+        sib[i] = (ff.rmsDb > f.sibGateDb
+                  && ff.hfRatio > bThr && (ff.flatness > fThr || ff.hfRatio > 1.6f * bThr)) ? 1 : 0;
     }
     fillShortGaps (sib, msToFrames (20.0f));
     removeShortRuns (sib, std::max (2, msToFrames (10.0f)));
@@ -324,16 +363,16 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     removeShortRuns (voice, msToFrames (60.0f));
 
     std::vector<uint8_t> tonal (n, 0);   // voz sin S: la que decide el nivel
-    std::vector<double> power (n);
+    std::vector<double> power (n), rmsPower (n);   // power: como lo oye el oido (K); rmsPower: plano
     for (size_t i = 0; i < n; ++i)
     {
         tonal[i] = (voice[i] && ! sib[i] && f.frames[i].rmsDb > voiceThr) ? 1 : 0;
-        power[i] = std::pow (10.0, f.frames[i].rmsDb / 10.0);
+        power[i] = std::pow (10.0, f.frames[i].loudDb / 10.0);
+        rmsPower[i] = std::pow (10.0, f.frames[i].rmsDb / 10.0);
     }
 
     // ---- 3) nivel tipico de la voz y ganancia de base
     const auto L  = windowedLevel (power, tonal, std::max (2, msToFrames (s.windowMs)));
-    const auto Lf = windowedLevel (power, tonal, std::max (2, msToFrames (30.0f)));
     std::vector<float> vl;
     for (size_t i = 0; i < n; ++i) if (tonal[i] && L[i] > -149.0f) vl.push_back (L[i]);
     if (vl.empty())
@@ -352,19 +391,16 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     plan.outputDb = ref + staticDb + outDb;
     plan.referenceFound = true;
 
-    // ---- 4) emparejado continuo + freno de golpes
+    // ---- 4) emparejado continuo. Lo que suena mas fuerte que lo tipico baja entero (con Cantidad 70 %
+    //         o mas); lo que suena mas suave sube segun Cantidad.
+    const float amountDown = juce::jlimit (0.0f, 1.0f, s.amount / 0.7f);
     std::vector<float> dyn (n, 0.0f);
     float hold = 0.0f;
     for (size_t i = 0; i < n; ++i)
     {
         if (tonal[i] && L[i] > -149.0f)
         {
-            float d = juce::jlimit (-s.maxRangeDb, s.maxRangeDb, s.amount * (ref - L[i]));
-            if (Lf[i] > -149.0f)
-            {
-                const float over = std::max (0.0f, (Lf[i] + d) - (ref + 4.0f));
-                d -= s.peaks * over;
-            }
+            const float d = (L[i] > ref ? amountDown : s.amount) * (ref - L[i]);
             dyn[i] = juce::jlimit (-s.maxRangeDb, s.maxRangeDb, d);
             hold = dyn[i];
         }
@@ -378,16 +414,16 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     for (size_t i = 0; i < n; ++i) levelDb[i] = staticDb + dyn[i] + outDb;
     zeroPhaseSmooth (levelDb, onePoleAlpha (hopMs, std::max (5.0f, s.smoothingMs)));
 
-    // ---- 4b) silabas que saltan: con la ganancia ya puesta, una silaba (30 ms, por energia) que
-    //          queda por encima del nivel de salida se baja (solo ganancia, con anticipo y sin bombeo).
-    //          Nivela el volumen de cada silaba y deja los picos naturales (no recorta picos sueltos).
-    //          "Picos": 50 % la deja justo en el nivel de salida; 100 % la deja 1 dB por debajo.
+    // ---- 4b) gain automatico por palabra: con la ganancia ya puesta, una palabra (200 ms, como la
+    //          oye el oido) que queda por encima del nivel de salida se baja entera, con anticipo y sin
+    //          bombeo. No toca silabas sueltas ni picos: la onda conserva su forma natural.
+    //          "Picos": 50 % la deja 0.5 dB bajo el nivel de salida; 100 % 1.5 dB bajo; 0 % apagado.
     if (s.peaks > 0.0f)
     {
         const float outRef = ref + staticDb + outDb;
-        const float knee = 1.0f - 2.0f * s.peaks;
+        const float knee = 0.5f - 2.0f * s.peaks;
         const float amountS = std::min (1.0f, s.peaks * 2.0f);
-        const auto Ls = windowedLevel (power, tonal, std::max (2, msToFrames (30.0f)));
+        const auto Ls = windowedLevel (power, tonal, std::max (2, msToFrames (200.0f)));
         std::vector<float> red (n, 0.0f);
         float holdR = 0.0f;
         for (size_t i = 0; i < n; ++i)
@@ -417,21 +453,22 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
     for (size_t i = 0; i < n; ++i) sibDb[i] = sib[i] ? s.sGainDb : s.restGainDb;
     boxSmooth (sibDb, std::max (1, msToFrames (s.crossfadeMs)) + 1);
 
-    // ---- 6) techo de picos (seguridad, en dBFS): solo baja la ganancia donde el pico pasaria del techo.
-    //         El emparejado lo hacen las etapas 4 y 4b por energia; el techo no da forma a la voz.
+    // ---- 6) techo de picos (seguridad, en dBFS): solo baja la ganancia donde el pico pasaria del techo,
+    //         lento (60 ms, con anticipo) para que actue como gain y no como recorte. En las 5 voces de
+    //         prueba casi nunca actua: el emparejado lo hacen las etapas 4 y 4b.
     {
         std::vector<float> red (n, 0.0f);
         for (size_t i = 0; i < n; ++i)
             red[i] = std::min (0.0f, s.peakCeilingDb - (f.frames[i].peakDb + levelDb[i] + sibDb[i]));
         std::vector<float> wide (red);
-        const int r = 3;
+        const int r = std::max (3, msToFrames (60.0f));
         for (size_t i = 0; i < n; ++i)
             for (int k = -r; k <= r; ++k)
             {
                 const long j = (long) i + k;
                 if (j >= 0 && j < (long) n) wide[i] = std::min (wide[i], red[(size_t) j]);
             }
-        zeroPhaseSmooth (wide, onePoleAlpha (hopMs, 8.0f));
+        zeroPhaseSmooth (wide, onePoleAlpha (hopMs, 30.0f));
         for (size_t i = 0; i < n; ++i) levelDb[i] += std::min (wide[i], red[i]);
     }
 
@@ -465,7 +502,7 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
         size_t j = i;
         while (j < n && voice[j]) ++j;
         double p = 0.0, g = 0.0; int c = 0;
-        for (size_t k = i; k < j; ++k) if (tonal[k]) { p += power[k]; g += dyn[k]; ++c; }
+        for (size_t k = i; k < j; ++k) if (tonal[k]) { p += rmsPower[k]; g += dyn[k]; ++c; }
         if (c > 0)
         {
             Phrase ph;
