@@ -1,11 +1,11 @@
 ; Unity Vocal Pro - Peace Audio Labs
 ; Instalador de Windows (Inno Setup), mismo estilo que Unity Flow: asistente negro grafito.
 ; Lo genera CMake en Windows:
-;   ISCC /DAppVersion=0.1.9 /DSrcDir=<...\UnityVocalPro_artefacts\Release\VST3> /O<salida> UnityVocalPro.iss
+;   ISCC /DAppVersion=1.0.0 /DSrcDir=<...\UnityVocalPro_artefacts\Release\VST3> /O<salida> UnityVocalPro.iss
 ; Instala "Unity Vocal Pro.vst3" en C:\Program Files\Common Files\VST3 y registra un desinstalador.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.9"
+  #define AppVersion "1.0.0"
 #endif
 #ifndef SrcDir
   #define SrcDir "..\..\build\UnityVocalPro_artefacts\Release\VST3"

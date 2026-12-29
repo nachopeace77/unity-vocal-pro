@@ -334,8 +334,10 @@ public:
 
         // ---- analizar
         analyse.setButtonText ("ANALIZAR PISTA");
-        LookAndFeel3D::setStyle (analyse, "primary");
-        analyse.getProperties().set ("fontSize", 13.0f);
+        LookAndFeel3D::setStyle (analyse, "primary");   // color de siempre (azul a verde)
+        analyse.getProperties().set ("fontSize", 12.0f);
+        analyse.getProperties().set ("glow", false);       // sin halo: mismo tamano visual que A|B
+        analyse.getProperties().set ("darkLip", true);     // mismo labio oscuro que A|B y el encendido
         analyse.onClick = [this] { proc.analyseButtonPressed(); };
         addAndMakeVisible (analyse);
 
@@ -414,7 +416,7 @@ public:
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xff111a25), 0, 0, juce::Colour (0xff0c131b), 0, 72, false));
         g.fillRect (0.0f, 0.0f, W, 72.0f);
         g.setColour (borderLo); g.drawHorizontalLine (72, 0, W);
-        if (logo.isValid()) g.drawImage (logo, juce::Rectangle<float> (22, 10, 52, 52), juce::RectanglePlacement::centred);
+        if (logo.isValid()) g.drawImage (logo, juce::Rectangle<float> (26, 14, 44, 44), juce::RectanglePlacement::centred);   // misma altura que ARA/Transfer/Live
 
         // logo: UNITY VOCAL PRO en una linea, sin marco; "VOCAL PRO" con el degradado azul -> menta
         {
@@ -423,7 +425,7 @@ public:
             {
                 juce::GlyphArrangement ga; ga.addLineOfText (titleFont, t, 0, 0);
                 for (int i = 0; i < ga.getNumGlyphs(); ++i) ga.getGlyph (i).moveBy (tracking * (float) i, 0);
-                ga.moveRangeOfGlyphs (0, -1, x, 41.0f);
+                ga.moveRangeOfGlyphs (0, -1, x, 36.0f);   // titulo arriba del bloque (16..56, como los botones)
                 return ga;
             };
             auto unity = line ("UNITY", 88.0f, 4.0f);
@@ -437,7 +439,7 @@ public:
             g.fillPath (vp);
         }
         g.setColour (juce::Colour (0xffc8d3de));
-        drawSpaced (g, "VOCAL LEVELER  " + dot + "  SOFT GATE  " + dot + "  SIBILANCE", { 88, 52, 320, 14 }, f.label (10.0f), 3.0f, juce::Justification::centredLeft);
+        drawSpaced (g, "VOCAL LEVELER  " + dot + "  SOFT GATE  " + dot + "  SIBILANCE", { 88, 44, 320, 14 }, f.label (10.0f), 3.0f, juce::Justification::centredLeft);
 
         // ---- firma: copia a escala de la de Unity Flow (mismas proporciones, letra y espaciado).
         //      Unity Flow: ventana de 820 px; aqui se escala por k para la cabecera de Unity Vocal Pro.
@@ -559,7 +561,7 @@ public:
         // caja de limpieza de sala: modulo propio con su LED (independiente de Silencios)
         {
             const bool cOn = cleanLed.getToggleState();
-            const float cA = cOn ? 1.0f : 0.35f;
+
             g.setColour (juce::Colour (0xff0a1016)); g.fillRoundedRectangle (cleanBox, 10.0f);
             g.setColour (borderLo); g.drawRoundedRectangle (cleanBox, 10.0f, 1.0f);
             const auto led = juce::Rectangle<float> (8, 8).withCentre ({ cleanBox.getX() + 16, cleanBox.getY() + 17 });
@@ -575,43 +577,91 @@ public:
             }
             g.setColour (cOn ? textSoft : dim);
             drawSpaced (g, T ("LIMPIEZA DE SALA", "ROOM CLEANUP"), { cleanBox.getX() + 28, cleanBox.getY() + 8, 170, 18 }, f.label (12.0f), 2.0f, juce::Justification::centredLeft);
-            g.setColour (dim.withMultipliedAlpha (cA)); g.setFont (f.ui (11.0f));
-            g.drawText (T ("tipo NS", "NS style"), juce::Rectangle<float> (cleanBox.getX() + 192, cleanBox.getY() + 8, 60, 18), juce::Justification::centredLeft);
-            g.setColour (mint.withMultipliedAlpha (cA)); g.setFont (f.number (12.0f));
-            g.drawText (cOn ? juce::String (juce::roundToInt (cleanFader.getValue())) + "%" : T ("apagada", "off"),
-                        juce::Rectangle<float> (cleanBox.getRight() - 86, cleanBox.getY() + 8, 72, 18), juce::Justification::centredRight);
+            // cantidad de limpieza: numero grande y claro dentro de una pastilla (legible de lejos)
+            {
+                const auto pill = juce::Rectangle<float> (cleanBox.getRight() - 84, cleanBox.getY() + 6, 72, 24);
+                g.setColour (juce::Colour (0xff111a22)); g.fillRoundedRectangle (pill, 7.0f);
+                g.setColour ((cOn ? mint : dim).withAlpha (cOn ? 0.55f : 0.35f)); g.drawRoundedRectangle (pill, 7.0f, 1.0f);
+                g.setColour (cOn ? mint.brighter (0.25f) : dim);
+                g.setFont (cOn ? f.number (17.0f).boldened() : f.label (11.0f));
+                g.drawText (cOn ? juce::String (juce::roundToInt (cleanFader.getValue())) + " %" : T ("APAGADA", "OFF"), pill, juce::Justification::centred);
+            }
         }
 
-        // ---- pie
-        const float fy = H - 64.0f;
+        // ---- pie (fino, todo en una linea): marca a la izquierda, lema en el centro, producto y version a la derecha
+        const float fh = (float) kFooterH, fy = H - fh;
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xff0c131b), 0, fy, juce::Colour (0xff0a1016), 0, H, false));
-        g.fillRect (0.0f, fy, W, 64.0f);
+        g.fillRect (0.0f, fy, W, fh);
         g.setColour (borderLo); g.drawHorizontalLine ((int) fy, 0, W);
-        // izquierda: la marca del fabricante; derecha: el producto y su version
-        g.setColour (textSoft);
-        drawSpaced (g, "PEACE AUDIO LABS", { 24, fy + 21, 200, 24 }, f.heavy (13.0f), 3.0f, juce::Justification::centredLeft);
-        g.setColour (muted); g.setFont (f.ui (12.5f));
-        g.drawText (T ("Ganancia pura", "Pure gain") + " " + dot + " " + T ("Sin compresi\xc3\xb3n", "No compression") + " " + dot + " " + T ("Sin limitaci\xc3\xb3n", "No limiting"),
-                    juce::Rectangle<float> (222, fy + 21, 380, 24), juce::Justification::centredLeft);
         {
-            const auto bf = f.brand (14.0f);
+            const auto nameFont = f.brand (14.0f);
+            const float nameTrack = 2.0f;
+            const auto smallFont = f.ui (11.5f);
+            const float base = fy + fh * 0.5f + (nameFont.getAscent() - nameFont.getDescent()) * 0.5f - 1.0f;   // linea base comun
+            auto glyphs = [&] (const juce::String& t)
+            {
+                juce::GlyphArrangement ga; ga.addLineOfText (nameFont, t, 0, 0);
+                for (int i = 0; i < ga.getNumGlyphs(); ++i) ga.getGlyph (i).moveBy (nameTrack * (float) i, 0);
+                return ga;
+            };
+            // izquierda
+            // izquierda: PEACE en blanco y AUDIO LABS con el mismo degradado de VOCAL PRO
+            {
+                auto gp = glyphs ("PEACE"), ga = glyphs ("AUDIO LABS");
+                const float wp = gp.getBoundingBox (0, -1, true).getWidth(), wa = ga.getBoundingBox (0, -1, true).getWidth();
+                gp.moveRangeOfGlyphs (0, -1, 24.0f, base); g.setColour (textSoft); gp.draw (g);
+                const float xa = 24.0f + wp + 8.0f;
+                ga.moveRangeOfGlyphs (0, -1, xa, base);
+                juce::Path ap; ga.createPath (ap);
+                g.setGradientFill (brandGradient (xa, 0, xa + wa, 0)); g.fillPath (ap);
+            }
+            // centro: el lema en mayusculas, con el degradado de la marca (suave) y separadores de luz menta
+            {
+                const auto tagFont = f.label (11.5f);
+                const float tagTrack = 2.6f;
+                const juce::String parts[] = { T ("GANANCIA PURA", "PURE GAIN"), T ("SIN COMPRESI\xc3\x93N", "NO COMPRESSION"), T ("SIN LIMITACI\xc3\x93N", "NO LIMITING") };
+                juce::GlyphArrangement pg[3]; float pw[3], total = 0.0f;
+                const float sep = 26.0f;
+                for (int k = 0; k < 3; ++k)
+                {
+                    pg[k].addLineOfText (tagFont, parts[k], 0, 0);
+                    for (int i = 0; i < pg[k].getNumGlyphs(); ++i) pg[k].getGlyph (i).moveBy (tagTrack * (float) i, 0);
+                    pw[k] = pg[k].getBoundingBox (0, -1, true).getWidth(); total += pw[k];
+                }
+                total += 2.0f * sep;
+                float x = W * 0.5f - total * 0.5f;
+                const float tb = fy + fh * 0.5f + (tagFont.getAscent() - tagFont.getDescent()) * 0.5f - 1.0f;
+                const float x0 = x, x1 = x + total;
+                for (int k = 0; k < 3; ++k)
+                {
+                    pg[k].moveRangeOfGlyphs (0, -1, x, tb);
+                    juce::Path tp; pg[k].createPath (tp);
+                    auto grad = brandGradient (x0, 0, x1, 0);
+                    grad.multiplyOpacity (1.0f);
+                    g.setGradientFill (grad); g.fillPath (tp);
+                    x += pw[k];
+                    if (k < 2)
+                    {
+                        // separador: punto menta con un pequeno brillo
+                        const juce::Point<float> c (x + sep * 0.5f, fy + fh * 0.5f);
+                        for (int r = 3; r >= 1; --r) { g.setColour (mint.withAlpha (0.10f * (float) (4 - r))); g.fillEllipse (juce::Rectangle<float> (3.0f + 2.0f * r, 3.0f + 2.0f * r).withCentre (c)); }
+                        g.setColour (mint); g.fillEllipse (juce::Rectangle<float> (3.5f, 3.5f).withCentre (c));
+                        x += sep;
+                    }
+                }
+            }
+            // derecha: UNITY VOCAL PRO y la version al lado, en la misma linea
             const juce::String ver = "v" + juce::String (JucePlugin_VersionString);
-            g.setFont (f.number (11.0f));
-            const float vw = 46.0f;
-            juce::GlyphArrangement gv; gv.addLineOfText (bf, "VOCAL PRO", 0, 0);
-            for (int i = 0; i < gv.getNumGlyphs(); ++i) gv.getGlyph (i).moveBy (1.5f * (float) i, 0);
-            const float w2 = gv.getBoundingBox (0, -1, true).getWidth();
-            juce::GlyphArrangement gu; gu.addLineOfText (bf, "UNITY", 0, 0);
-            for (int i = 0; i < gu.getNumGlyphs(); ++i) gu.getGlyph (i).moveBy (1.5f * (float) i, 0);
-            const float w1 = gu.getBoundingBox (0, -1, true).getWidth();
-            const float right = W - 24.0f, base = fy + 38.0f;
-            const float xv = right - vw, x2 = xv - 8.0f - w2, x1 = x2 - 7.0f - w1;
-            gu.moveRangeOfGlyphs (0, -1, x1, base); g.setColour (text); gu.draw (g);
+            juce::GlyphArrangement gver; gver.addLineOfText (smallFont, ver, 0, 0);
+            const float wv = gver.getBoundingBox (0, -1, true).getWidth();
+            auto gu = glyphs ("UNITY"), gv = glyphs ("VOCAL PRO");
+            const float w1 = gu.getBoundingBox (0, -1, true).getWidth(), w2 = gv.getBoundingBox (0, -1, true).getWidth();
+            const float right = W - 24.0f, xv = right - wv, x2 = xv - 10.0f - w2, x1 = x2 - 8.0f - w1;
+            gu.moveRangeOfGlyphs (0, -1, x1, base); g.setColour (textSoft); gu.draw (g);
             gv.moveRangeOfGlyphs (0, -1, x2, base);
             juce::Path vp; gv.createPath (vp);
             g.setGradientFill (brandGradient (x2, 0, x2 + w2, 0)); g.fillPath (vp);
-            g.setColour (dim);
-            g.drawText (ver, juce::Rectangle<float> (xv, fy + 21, vw, 24), juce::Justification::centredRight);
+            gver.moveRangeOfGlyphs (0, -1, xv, base); g.setColour (juce::Colours::white); gver.draw (g);
         }
     }
 
@@ -620,14 +670,15 @@ public:
         // Lienzo flexible: el ancho y el alto extra van al editor de onda y a los modulos.
         const int W = getWidth(), H = getHeight();
 
-        mode.setBounds (W / 2 - 236, 16, 260, 40);
+        mode.setBounds (W / 2 - 290, 16, 260, 40);   // un poco a la izquierda
         power.setBounds (W - 240, 16, 42, 44);
         abButton.setBounds (W - 316, 16, 66, 44);
-        presetFrame = { (float) W - 330, 16, 0, 40 };
+        analyse.setBounds (W - 476, 16, 150, 44);   // boton principal arriba: misma altura y separacion que A|B y el encendido
+        presetFrame = { (float) W - 490, 16, 0, 40 };
         // si no cabe todo en una fila (ventana angosta), el selector de modo se corre a la izquierda
         if (mode.getRight() > (int) presetFrame.getX() - 12) mode.setBounds ((int) presetFrame.getX() - 272, 16, 260, 40);
 
-        const int modulesH = 326, footerH = 64, gap = 14;
+        const int modulesH = 326, footerH = kFooterH, gap = 14;
         const int modulesY = H - footerH - gap - modulesH;
         wavePanel = { 20, 88, (float) W - 40 - 150 - gap, (float) (modulesY - gap - 88) };
         chipLevel.setBounds ((int) wavePanel.getX() + 520, 104, 60, 24);
@@ -689,7 +740,6 @@ public:
             sFader.setBounds (gx + 178, y0 + 44, 64, 270);
         }
 
-        analyse.setBounds (W - 500, H - footerH + 10, 220, 46);
         rateNotice.setBounds (getLocalBounds());
         rateNotice.toFront (false);
     }
@@ -794,6 +844,7 @@ public:
 private:
     UnityVocalProAudioProcessor& proc;
     juce::Image logo;
+    static constexpr int kFooterH = 44;   // barra inferior fina
     SegmentedChoice mode, latency;
     juce::TextButton abButton;
     PowerButton power;

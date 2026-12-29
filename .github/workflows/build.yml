@@ -90,11 +90,12 @@ jobs:
           gh release delete "v$VER" --repo "${{ github.repository }}" --cleanup-tag --yes || true
           gh release create "v$VER" dist/UnityVocalPro-Windows-Installer.exe \
             --repo "${{ github.repository }}" --target "${{ github.sha }}" --latest \
-            --title "Unity Vocal Pro $VER (prueba)" \
+            --title "Unity Vocal Pro $VER" \
             --notes "Instalador de Windows (VST3 + ARA) - compilacion ${GITHUB_SHA::7}. Enlace fijo: https://github.com/${{ github.repository }}/releases/latest/download/UnityVocalPro-Windows-Installer.exe"
 
   macos:
     name: macOS (VST3 + AU, Universal)
+    needs: release
     if: github.event_name == 'workflow_dispatch' && inputs.mac
     runs-on: macos-latest
     steps:
@@ -103,9 +104,35 @@ jobs:
         run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
       - name: Compilar
         run: cmake --build build --config Release --target UnityVocalPro_VST3 UnityVocalPro_AU -- -quiet
+      - name: Empaquetar (firma ad-hoc + zip con instrucciones)
+        run: |
+          set -e
+          OUT=dist/UnityVocalPro-macOS
+          mkdir -p "$OUT"
+          cp -R "build/UnityVocalPro_artefacts/Release/VST3/Unity Vocal Pro.vst3" "$OUT/" || cp -R build/UnityVocalPro_artefacts/Release/VST3/*.vst3 "$OUT/"
+          cp -R "build/UnityVocalPro_artefacts/Release/AU/Unity Vocal Pro.component" "$OUT/" || cp -R build/UnityVocalPro_artefacts/Release/AU/*.component "$OUT/"
+          for b in "$OUT"/*.vst3 "$OUT"/*.component; do codesign --force --deep -s - "$b"; done
+          cat > "$OUT/LEEME - Instalar en Mac.txt" <<'TXT'
+          Unity Vocal Pro para Mac (VST3 + AU, Apple Silicon e Intel)
+
+          1. Copia "Unity Vocal Pro.vst3" a:       /Library/Audio/Plug-Ins/VST3/
+          2. Copia "Unity Vocal Pro.component" a:  /Library/Audio/Plug-Ins/Components/
+          3. Abre Terminal y ejecuta (quita la marca de descarga de macOS):
+             sudo xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/VST3/Unity Vocal Pro.vst3" "/Library/Audio/Plug-Ins/Components/Unity Vocal Pro.component"
+          4. Abre tu DAW y vuelve a escanear los plugins.
+
+          Peace Audio Labs - Design by Nacho Peace
+          TXT
+          sed -i '' 's/^          //' "$OUT/LEEME - Instalar en Mac.txt"
+          ditto -c -k --keepParent "$OUT" dist/UnityVocalPro-macOS.zip
+          ls -la dist
       - uses: actions/upload-artifact@v4
         with:
           name: UnityVocalPro-macOS
-          path: |
-            build/UnityVocalPro_artefacts/Release/VST3
-            build/UnityVocalPro_artefacts/Release/AU
+          path: dist/UnityVocalPro-macOS.zip
+      - name: Agregar el zip de Mac a la version publicada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -oE 'project\(UNITY_VOCAL_PRO VERSION [0-9.]+' CMakeLists.txt | grep -oE '[0-9.]+$')
+          gh release upload "v$VER" dist/UnityVocalPro-macOS.zip --repo "${{ github.repository }}" --clobber

@@ -12,6 +12,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <atomic>
 #include <array>
+#include <vector>
 
 namespace uvp
 {
@@ -37,6 +38,8 @@ public:
         channels = juce::jmax (1, numChannels);
         const int maxLook = lookaheadSamples (false, fs);
         delay.setSize (channels, maxLook + 1, false, true, false);
+        pkRing.assign ((size_t) maxLook + 2, 0.0f);
+        dq.assign ((size_t) maxLook + 2, 0);
         for (int p = 0; p < 2; ++p)
         {
             reducers[p].clear();
@@ -80,6 +83,12 @@ public:
         const size_t decisionDelay = (size_t) std::max (0, (int) ((look - (int) (0.05 * fs)) / hop));
 
         for (auto& r : nr) r.setAmount ((s.cleanOn && ! bypassed) ? s.cleanAmount : 0.0f);
+        // seguro del techo: mira lo que viene en el retardo (los proximos 'look' samples) y baja la
+        // ganancia ANTES del pico, solo lo justo para no pasar el techo. Nunca sube nada.
+        const float aCapAtk = 1.0f - std::exp (-1.0f / std::max (1.0f, (float) look / 5.0f));
+        const float aCapRel = alphaFor (80.0f);
+        const float ceilLin = dbToGain (s.a.peakCeilingDb - 0.2f);
+        const auto ringN = (juce::int64) pkRing.size();
 
         for (int i = 0; i < num; ++i)
         {
@@ -101,7 +110,20 @@ public:
             levelDbS += aLevel * (curLevel - levelDbS);
             gateDbS  += aGate  * (curGate  - gateDbS);
             sibDbS   += aSib   * (curSib   - sibDbS);
-            float g = dbToGain (levelDbS + sibDbS + gateDbS);
+            // ventana deslizante con el maximo de |x| entre la muestra que sale y la que entra
+            {
+                float a = 0.0f;
+                for (int c = 0; c < nCh; ++c) a = std::max (a, std::abs (buffer.getSample (c, i)));
+                const juce::int64 nNow = sampleCount++;
+                pkRing[(size_t) (nNow % ringN)] = a;
+                while (dqSize > 0 && pkRing[(size_t) (dq[(size_t) ((dqHead + dqSize - 1) % dq.size())] % ringN)] <= a) --dqSize;
+                dq[(size_t) ((dqHead + dqSize) % dq.size())] = nNow; ++dqSize;
+                while (dqSize > 0 && dq[(size_t) dqHead] < nNow - look) { dqHead = (dqHead + 1) % dq.size(); --dqSize; }
+                const float pkAhead = dqSize > 0 ? pkRing[(size_t) (dq[(size_t) dqHead] % ringN)] : 0.0f;
+                const float capDb = pkAhead > 1.0e-9f ? gainToDb (ceilLin / pkAhead) : 60.0f;
+                capDbS += (capDb < capDbS ? aCapAtk : aCapRel) * (capDb - capDbS);
+            }
+            float g = dbToGain (std::min (levelDbS + sibDbS + gateDbS, std::min (capDbS, 60.0f)));
             if (s.listenS)         g = curIsSib ? 1.0f : 0.0f;
             else if (s.listenRest) g = curIsSib ? 0.0f : g;
             if (bypassed) g = 1.0f;
@@ -144,6 +166,8 @@ private:
         curLevel = curGate = curSib = 0.0f; curIsSib = false;
         levelDbS = gateDbS = sibDbS = 0.0f;
         decW = 0; decCount = 0;
+        std::fill (pkRing.begin(), pkRing.end(), 0.0f);
+        dqHead = 0; dqSize = 0; sampleCount = 0; capDbS = 60.0f;
     }
 
     void endOfHop (const Settings& s, float hopMs, float aShort, float aFast, float aRef, int holdFrames, int protectFrames,
@@ -215,6 +239,11 @@ private:
     bool curIsSib = false;
     std::array<Decision, 128> decisions {};
     size_t decW = 0, decCount = 0;
+    std::vector<float> pkRing;              // |x| de las ultimas muestras (seguro del techo)
+    std::vector<juce::int64> dq;            // indices de la ventana deslizante del maximo
+    size_t dqHead = 0, dqSize = 0;
+    juce::int64 sampleCount = 0;
+    float capDbS = 60.0f;
     std::atomic<float> referenceDb { -10.5f }, noiseFloorShared { -90.0f }, currentGainDb { 0.0f }, nowBright { -1.0f };
     std::atomic<bool> relearn { false };
 };

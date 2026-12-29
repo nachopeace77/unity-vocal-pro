@@ -271,8 +271,10 @@ void LookAndFeel3D::drawButtonBackground (juce::Graphics& g, juce::Button& b, co
 
     juce::Colour top (0xff202c3a), bot (0xff131b25), edge (0xff2b3a4b), lipC (0xff05080b);
     if (st == "primary") { lipC = juce::Colour (0xff0b4b5a); edge = juce::Colour (0xff5fe9ff); }
+    if (st == "primary" && (bool) b.getProperties().getWithDefault ("darkLip", false)) lipC = juce::Colour (0xff05080b);
     if (st == "amber")   { top = juce::Colour (0xff2c2416); bot = juce::Colour (0xff1a150d); edge = juce::Colour (0xff4a3a1c); }
     if (on && st.isEmpty()) edge = juce::Colour (0xff2d5560);
+    if (st.isEmpty() && (bool) b.getProperties().getWithDefault ("accent", false)) edge = mint.withAlpha (over ? 0.9f : 0.6f);   // boton principal: borde verde
     if (on && st == "amber") { top = juce::Colour (0xff4a3a18); edge = amber; }
 
     // sombra y labio inferior (la "altura" del boton)
@@ -283,7 +285,8 @@ void LookAndFeel3D::drawButtonBackground (juce::Graphics& g, juce::Button& b, co
 
     if (st == "primary")
     {
-        for (int i = 6; i >= 1; --i) { g.setColour (mint.withAlpha (0.035f * (float) (7 - i))); g.fillRoundedRectangle (face.expanded ((float) i * 1.6f), corner + (float) i); }
+        if ((bool) b.getProperties().getWithDefault ("glow", true))   // sin brillo: mismo tamano visual que los botones vecinos
+            for (int i = 6; i >= 1; --i) { g.setColour (mint.withAlpha (0.035f * (float) (7 - i))); g.fillRoundedRectangle (face.expanded ((float) i * 1.6f), corner + (float) i); }
         g.setGradientFill (brandGradient (face.getX(), face.getY(), face.getRight(), face.getBottom()));
         g.fillPath (facePath);
         g.setColour (juce::Colours::white.withAlpha (over ? 0.20f : 0.10f));
@@ -315,7 +318,7 @@ void LookAndFeel3D::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool
     else if (st == "segment") c = on ? mint : juce::Colour (0xff7e93a8);
     else if (st == "chip")    c = on ? mint : muted;
     else if (st == "amber")   c = amber;
-    else if (on)              c = mint;
+    else if (on || (bool) b.getProperties().getWithDefault ("accent", false)) c = mint;
     if (! b.isEnabled()) c = c.withAlpha (0.4f);
 
     const auto& f = Fonts::get();
