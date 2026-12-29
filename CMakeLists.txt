@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(UNITY_VOCAL_PRO VERSION 1.0.1)
+project(UNITY_VOCAL_PRO VERSION 1.0.2)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -69,6 +69,11 @@ target_sources(UnityVocalPro
         Source/gui/Components.cpp
         Source/dsp/VocalAnalysis.cpp
         Source/ara/UVPDocumentController.cpp)
+
+# Solo Mac: lee de AppKit cuanto del plugin se ve en la ventana del DAW (para que nunca quede cortado)
+if(APPLE)
+    target_sources(UnityVocalPro PRIVATE Source/gui/MacHostView.mm)
+endif()
 
 target_include_directories(UnityVocalPro PRIVATE Source)
 

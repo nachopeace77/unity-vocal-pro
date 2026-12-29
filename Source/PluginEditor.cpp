@@ -1,5 +1,8 @@
 // Unity Vocal Pro - Peace Audio Labs
 #include "PluginEditor.h"
+#if JUCE_MAC
+ #include "gui/MacHostView.h"
+#endif
 
 using namespace uvp;
 using namespace uvp::theme;
@@ -904,7 +907,38 @@ void UnityVocalProAudioProcessorEditor::timerCallback()
         ++sizeSyncTicks;
         syncSizeWithHostWindow();
     }
+    // siempre mientras esta abierto: Studio Pro a veces cambia o recorta su ventana despues de abrir
+    // (acoplar / separar el editor, o recordar un tamano anterior) sin avisarle al plugin
+    fitInsideHostWindow();
     canvas->refresh();
+}
+
+void UnityVocalProAudioProcessorEditor::fitInsideHostWindow()
+{
+   #if JUCE_MAC
+    auto* peer = getPeer();
+    if (peer == nullptr || ! isShowing())
+        return;
+
+    int visW = 0, visH = 0, fullW = 0, fullH = 0;
+    if (! uvp::getVisibleSizeOfNativeView (peer->getNativeHandle(), visW, visH, fullW, fullH))
+        return;
+
+    // no esta recortado: nada que hacer (margen de 1 punto por redondeos)
+    if (visW >= fullW - 1 && visH >= fullH - 1)
+        return;
+
+    // la vista nativa es la del contenedor del formato; el editor puede ocupar un poco menos
+    auto* top = getTopLevelComponent();
+    const int extraW = top != nullptr ? top->getWidth()  - getWidth()  : 0;
+    const int extraH = top != nullptr ? top->getHeight() - getHeight() : 0;
+    const int w = juce::jmin (getWidth(),  visW - extraW);
+    const int h = juce::jmin (getHeight(), visH - extraH);
+
+    // solo achica (nunca agranda: eso lo decide el DAW) y nunca por debajo del minimo
+    if (w >= 400 && h >= 280 && (w < getWidth() || h < getHeight()))
+        setSize (w, h);   // resized() reescala todo para que quepa completo
+   #endif
 }
 
 void UnityVocalProAudioProcessorEditor::syncSizeWithHostWindow()

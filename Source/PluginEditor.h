@@ -24,6 +24,7 @@ private:
     class Canvas;
     void timerCallback() override;
     void syncSizeWithHostWindow();   // Mac: ajusta el plugin al area real que muestra el DAW al abrir
+    void fitInsideHostWindow();      // Mac: si la ventana del DAW recorta el plugin (en cualquier momento), lo achica para que se vea completo
 
     int sizeSyncTicks = 0;           // revisiones del tamano durante los primeros segundos tras abrir
 
