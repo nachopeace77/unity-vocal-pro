@@ -1,11 +1,10 @@
 // Unity Vocal Pro - Peace Audio Labs
-// Solo Mac: cuanto del plugin muestra de verdad la ventana del DAW.
+// Solo Mac: tamano real del espacio que el DAW le da al plugin.
 #pragma once
 
 namespace uvp
 {
-    /** Tamano (en puntos) de la parte visible de la vista nativa del plugin y su tamano completo.
-        Visible = lo que no queda tapado/recortado por las vistas y la ventana del DAW.
-        Devuelve false si la vista no esta en una ventana o no se ve nada. */
-    bool getVisibleSizeOfNativeView (void* nativeView, int& visibleW, int& visibleH, int& fullW, int& fullH);
+    /** Tamano (en puntos) de la vista nativa del plugin y del contenedor del DAW que la aloja (su vista padre).
+        Devuelve false si la vista no esta en una ventana visible o no tiene contenedor. */
+    bool getHostViewSizes (void* nativeView, int& ownW, int& ownH, int& hostW, int& hostH);
 }

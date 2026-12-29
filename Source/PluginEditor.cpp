@@ -900,15 +900,8 @@ void UnityVocalProAudioProcessorEditor::resized()
 
 void UnityVocalProAudioProcessorEditor::timerCallback()
 {
-    // los primeros 3 s tras abrir: en Mac, Studio Pro a veces muestra el plugin en un area distinta
-    // al tamano que creen tener sus componentes (se veia cortado hasta mover la ventana)
-    if (sizeSyncTicks < 30)
-    {
-        ++sizeSyncTicks;
-        syncSizeWithHostWindow();
-    }
-    // siempre mientras esta abierto: Studio Pro a veces cambia o recorta su ventana despues de abrir
-    // (acoplar / separar el editor, o recordar un tamano anterior) sin avisarle al plugin
+    // siempre mientras esta abierto: en Mac, Studio Pro a veces le da al plugin un espacio distinto al que
+    // el plugin cree tener (al abrir, al acoplar / separar el editor, o recordando un tamano anterior) sin avisarle
     fitInsideHostWindow();
     canvas->refresh();
 }
@@ -920,43 +913,33 @@ void UnityVocalProAudioProcessorEditor::fitInsideHostWindow()
     if (peer == nullptr || ! isShowing())
         return;
 
-    int visW = 0, visH = 0, fullW = 0, fullH = 0;
-    if (! uvp::getVisibleSizeOfNativeView (peer->getNativeHandle(), visW, visH, fullW, fullH))
-        return;
-
-    // no esta recortado: nada que hacer (margen de 1 punto por redondeos)
-    if (visW >= fullW - 1 && visH >= fullH - 1)
+    int ownW = 0, ownH = 0, hostW = 0, hostH = 0;
+    if (! uvp::getHostViewSizes (peer->getNativeHandle(), ownW, ownH, hostW, hostH))
         return;
 
     // la vista nativa es la del contenedor del formato; el editor puede ocupar un poco menos
     auto* top = getTopLevelComponent();
     const int extraW = top != nullptr ? top->getWidth()  - getWidth()  : 0;
     const int extraH = top != nullptr ? top->getHeight() - getHeight() : 0;
-    const int w = juce::jmin (getWidth(),  visW - extraW);
-    const int h = juce::jmin (getHeight(), visH - extraH);
 
-    // solo achica (nunca agranda: eso lo decide el DAW) y nunca por debajo del minimo
-    if (w >= 400 && h >= 280 && (w < getWidth() || h < getHeight()))
-        setSize (w, h);   // resized() reescala todo para que quepa completo
-   #endif
-}
-
-void UnityVocalProAudioProcessorEditor::syncSizeWithHostWindow()
-{
-   #if JUCE_MAC
-    auto* peer = getPeer();
-    if (peer == nullptr || ! isShowing())
+    // ocupar exactamente el espacio que da el DAW (su contenedor); si no sirve, al menos lo que muestra la vista
+    int w = hostW - extraW, h = hostH - extraH;
+    if (w < 400 || h < 280) { w = ownW - extraW; h = ownH - extraH; }
+    if (w < 400 || h < 280)
         return;
 
-    // area que el DAW muestra de verdad (la vista nativa), menos lo que ocupe el contenedor del formato
-    auto* top = getTopLevelComponent();
-    const auto shown = peer->getBounds();
-    const int extraW = top != nullptr ? top->getWidth()  - getWidth()  : 0;
-    const int extraH = top != nullptr ? top->getHeight() - getHeight() : 0;
-    const int w = shown.getWidth()  - extraW;
-    const int h = shown.getHeight() - extraH;
+    if (std::abs (w - getWidth()) <= 2 && std::abs (h - getHeight()) <= 2)
+    {
+        fitAttempts = 0;   // ya calza: se reinicia el seguro
+        return;
+    }
 
-    if (w >= 400 && h >= 280 && (w != getWidth() || h != getHeight()))
-        setSize (w, h);   // resized() reescala todo para que quepa completo
+    // seguro anti-bucle: como mucho un ajuste cada medio segundo y 10 seguidos sin quedar estable
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - lastFitMs < 500 || fitAttempts >= 10)
+        return;
+    ++fitAttempts;
+    lastFitMs = now;
+    setSize (w, h);   // resized() reescala todo para que quepa completo
    #endif
 }
