@@ -31,6 +31,8 @@ public:
         // toma completa (todos los canales solo si hay que convertir; si no, basta la mezcla mono)
         juce::AudioBuffer<float> raw (convert ? ch : 1, convert ? (int) juce::jmax<int64_t> (1, total) : 1);
         std::vector<float> mono ((size_t) juce::jmax<int64_t> (0, total), 0.0f);
+        // pico del canal mas alto (para el techo: en estereo un canal puede pasar a la mezcla mono)
+        std::vector<float> peak (ch > 1 && ! convert ? (size_t) juce::jmax<int64_t> (0, total) : 0, 0.0f);
         juce::AudioBuffer<float> chunk (ch, 65536);
 
         for (int64_t pos = 0; pos < total; pos += chunk.getNumSamples())
@@ -44,6 +46,8 @@ public:
             {
                 const auto* src = chunk.getReadPointer (c);
                 for (int i = 0; i < num; ++i) mono[(size_t) (pos + i)] += src[i] / (float) ch;
+                if (! peak.empty())
+                    for (int i = 0; i < num; ++i) peak[(size_t) (pos + i)] = std::max (peak[(size_t) (pos + i)], std::abs (src[i]));
                 if (convert) raw.copyFrom (c, (int) pos, chunk, c, 0, num);
             }
         }
@@ -51,7 +55,8 @@ public:
         if (! convert)
         {
             auto f = std::make_shared<VocalFeatures> (computeFeatures (mono.data(), total, srcRate,
-                                                                       [this] { return threadShouldExit(); }));
+                                                                       [this] { return threadShouldExit(); },
+                                                                       peak.empty() ? nullptr : peak.data()));
             if (! threadShouldExit() && ! f->frames.empty())
                 owner.setResult (std::move (f), nullptr, 0.0);
             return;
@@ -79,13 +84,17 @@ public:
         raw.setSize (1, 1);
 
         std::vector<float> monoOut ((size_t) juce::jmax<int64_t> (0, outLen), 0.0f);
+        std::vector<float> peakOut (ch > 1 ? (size_t) juce::jmax<int64_t> (0, outLen) : 0, 0.0f);
         for (int c = 0; c < ch; ++c)
         {
             const auto* src = conv->getReadPointer (c);
             for (int64_t i = 0; i < outLen; ++i) monoOut[(size_t) i] += src[i] / (float) ch;
+            if (! peakOut.empty())
+                for (int64_t i = 0; i < outLen; ++i) peakOut[(size_t) i] = std::max (peakOut[(size_t) i], std::abs (src[i]));
         }
         auto f = std::make_shared<VocalFeatures> (computeFeatures (monoOut.data(), outLen, targetRate,
-                                                                   [this] { return threadShouldExit(); }));
+                                                                   [this] { return threadShouldExit(); },
+                                                                   peakOut.empty() ? nullptr : peakOut.data()));
         if (! threadShouldExit() && ! f->frames.empty())
             owner.setResult (std::move (f), std::move (conv), targetRate);
     }
@@ -151,10 +160,17 @@ void UVPAudioSource::setProjectRate (double rate)
     if (mm == nullptr || ! mm->isThisTheMessageThread()) return;
     pendingConvert = false;
     const bool needs = std::abs (getSampleRate() - rate) > 0.5;
-    double have = 0.0;
-    { const juce::SpinLock::ScopedLockType sl (featuresLock); have = convertedRate; }
+    double have = 0.0, featuresRate = 0.0;
+    {
+        const juce::SpinLock::ScopedLockType sl (featuresLock);
+        have = convertedRate;
+        featuresRate = features != nullptr ? features->sampleRate : 0.0;
+    }
     if (needs && std::abs (have - rate) > 0.5 && isSampleAccessEnabled())
         startAnalysis();   // se analiza y se convierte de nuevo a la frecuencia del proyecto
+    else if (! needs && featuresRate > 0.0 && std::abs (featuresRate - getSampleRate()) > 0.5 && isSampleAccessEnabled())
+        startAnalysis();   // la sesion paso a la frecuencia de la toma: el analisis estaba hecho convertido a la
+                           // frecuencia anterior y sus tiempos ya no coinciden; se vuelve a analizar sin convertir
 }
 
 void UVPAudioSource::willEnableAudioSourceSamplesAccess (juce::ARAAudioSource*, bool enable)
@@ -460,7 +476,9 @@ bool UVPPlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer, juce::
             if (planTry.isLocked())
             {
                 auto p = plans.find (source);
-                if (p != plans.end())
+                // la curva tiene que estar hecha a ESTA frecuencia: una curva de otra frecuencia (la sesion acaba de
+                // cambiar y se esta volviendo a analizar) pondria las ganancias fuera de lugar y podria saturar
+                if (p != plans.end() && p->second.plan != nullptr && std::abs (p->second.plan->sampleRate - sampleRate) < 0.5)
                 {
                     plan = p->second.plan.get();
                     if (p->second.features != nullptr)

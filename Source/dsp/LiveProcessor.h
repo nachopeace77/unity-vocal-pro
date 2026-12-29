@@ -168,13 +168,12 @@ private:
         decW = 0; decCount = 0;
         std::fill (pkRing.begin(), pkRing.end(), 0.0f);
         dqHead = 0; dqSize = 0; sampleCount = 0; capDbS = 60.0f;
-        lastWordDyn = 0.0f; hopsSinceWord = 100000; quietHold = 0.0f; inQuiet = false;
+        lastWordDyn = 0.0f; hopsSinceWord = 100000; quietHold = 0.0f; inQuiet = false; voicedSec = 0.0f;
     }
 
     void endOfHop (const Settings& s, float hopMs, float aShort, float aFast, float aRef, int holdFrames, int protectFrames,
                    float silenceDb, float hfThr, size_t decisionDelay)
     {
-        juce::ignoreUnused (hopMs);
         const float rmsDb = powerToDb (hopE / hop);
         const float hf = hopE > 1.0e-12 ? (float) std::min (1.0, hopEh / hopE) : 0.0f;
         const float peakDb = gainToDb (hopPeak);
@@ -199,14 +198,22 @@ private:
             if (! levelInit) { shortE = fastE = refE = e; levelInit = true; }
             shortE += aShort * (e - shortE);
             fastE  += aFast  * (e - fastE);
+            // ARRANQUE: la voz tipica se aprende rapido los primeros 2 s de voz (300 ms en vez de 4 s). Antes
+            // arrancaba desde el primer sonido (a menudo una respiracion) y, con AUTO GAIN apagado, la ganancia
+            // de base subia de golpe +20..+30 dB al empezar a sonar mientras la referencia la alcanzaba.
+            const bool warmUp = voicedSec < 2.0f;
+            voicedSec += hopMs / 1000.0f;
+            const float aRefNow = warmUp ? 1.0f - std::exp (-hopMs / 300.0f) : aRef;
             // la referencia (voz tipica) no se deja arrastrar por colas, ecos ni respiraciones: igual que la
             // mediana de ARA/Transfer, solo la mueve lo que esta a menos de 12 dB de la voz
-            if (powerToDb (refE) - rmsDb <= 12.0f)
-                refE += aRef * (e - refE);
+            if (warmUp || powerToDb (refE) - rmsDb <= 12.0f)
+                refE += aRefNow * (e - refE);
             const float L = powerToDb (shortE), Lf = powerToDb (fastE), ref = powerToDb (refE);
             referenceDb.store (ref);
 
-            const float staticDb = s.a.autoGain ? 0.0f : juce::jlimit (-40.0f, 40.0f, s.a.targetDb - ref);
+            // la ganancia de base entra de a poco durante el primer segundo de voz (nunca de golpe)
+            const float confidence = juce::jlimit (0.0f, 1.0f, voicedSec / 1.0f);
+            const float staticDb = s.a.autoGain ? 0.0f : confidence * juce::jlimit (-40.0f, 40.0f, s.a.targetDb - ref);
             float d = juce::jlimit (-s.a.maxRangeDb, s.a.maxRangeDb, s.a.amount * (ref - L));
             d -= s.a.peaks * std::max (0.0f, (Lf + d) - (ref + 4.0f));
             // COLAS Y AMBIENTE (igual que ARA/Transfer): lo que esta 12 dB o mas bajo la voz tipica
@@ -280,6 +287,7 @@ private:
     int hopsSinceWord = 100000;
     float quietHold = 0.0f;                 // ganancia que mantiene el tramo bajo actual
     bool inQuiet = false;
+    float voicedSec = 0.0f;                 // segundos de voz escuchados desde el arranque (aprendizaje)
     std::atomic<float> referenceDb { -10.5f }, noiseFloorShared { -90.0f }, currentGainDb { 0.0f }, nowBright { -1.0f };
     std::atomic<bool> relearn { false };
 };

@@ -118,8 +118,11 @@ struct GainPlan
     bool isSibilantAt (int64_t sample) const noexcept;
 };
 
+/** channelPeak (opcional): por muestra, el mayor |x| de todos los canales. Si se da, el techo de picos se
+    mide con el canal mas alto (en una voz estereo un canal puede sonar mas que la mezcla mono). */
 VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sampleRate,
-                               const std::function<bool()>& shouldExit = {});
+                               const std::function<bool()>& shouldExit = {},
+                               const float* channelPeak = nullptr);
 
 GainPlan computePlan (const VocalFeatures& features, const AnalysisSettings& settings);
 

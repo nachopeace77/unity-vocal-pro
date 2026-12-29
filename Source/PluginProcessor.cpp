@@ -253,6 +253,10 @@ void UnityVocalProAudioProcessor::processTransfer (juce::AudioBuffer<float>& buf
     const juce::SpinLock::ScopedTryLockType tl (transferLock);
     if (! tl.isLocked() || transferPlan == nullptr || ! playing)
         return; // sin plan: pasa la entrada tal cual
+    // la toma se capturo a otra frecuencia (se cambio la frecuencia de la sesion): sus tiempos ya no coinciden;
+    // no se aplica (pasa la entrada tal cual) hasta volver a pulsar ANALIZAR PISTA
+    if (std::abs (transferPlan->sampleRate - getSampleRate()) > 0.5)
+        return;
 
     const auto a = std::max<juce::int64> ((juce::int64) t, capStart.load());
     const auto b = std::min<juce::int64> ((juce::int64) t + num, capEnd.load());
@@ -354,10 +358,11 @@ void UnityVocalProAudioProcessor::updateAraPlans (const AnalysisSettings& s)
     {
         auto* source = dynamic_cast<UVPAudioSource*> (region->getAudioModification()->getAudioSource());
         if (source == nullptr) continue;
+        if (getSampleRate() > 0.0)
+            source->setProjectRate (getSampleRate());   // siempre: tambien cuando la sesion pasa a la frecuencia de la toma
         if (getSampleRate() > 0.0 && std::abs (source->getSampleRate() - getSampleRate()) > 0.5)
         {
             otherRate = source->getSampleRate();   // se convierte con sinc + Kaiser (una vez, en segundo plano)
-            source->setProjectRate (getSampleRate());
             allConverted &= source->getConvertState() == 2;
         }
         anyAnalysing |= source->isAnalysing();
@@ -429,15 +434,20 @@ void UnityVocalProAudioProcessor::updateTransfer (const AnalysisSettings& s)
             analysisPool.addJob ([this, dataL, dataR, end, fs]
             {
                 // mezcla mono de los canales, igual que el analisis de ARA
-                std::vector<float> mono;
+                std::vector<float> mono, peak;
                 const float* data = dataL;
                 if (dataR != nullptr)
                 {
                     mono.resize ((size_t) end);
-                    for (juce::int64 i = 0; i < end; ++i) mono[(size_t) i] = 0.5f * (dataL[i] + dataR[i]);
+                    peak.resize ((size_t) end);   // canal mas alto, para el techo de picos (igual que ARA)
+                    for (juce::int64 i = 0; i < end; ++i)
+                    {
+                        mono[(size_t) i] = 0.5f * (dataL[i] + dataR[i]);
+                        peak[(size_t) i] = std::max (std::abs (dataL[i]), std::abs (dataR[i]));
+                    }
                     data = mono.data();
                 }
-                auto f = std::make_shared<VocalFeatures> (computeFeatures (data, end, fs));
+                auto f = std::make_shared<VocalFeatures> (computeFeatures (data, end, fs, {}, peak.empty() ? nullptr : peak.data()));
                 {
                     const juce::SpinLock::ScopedLockType sl (pendingLock);
                     pendingFeatures = std::move (f);

@@ -54,7 +54,7 @@ bool GainPlan::isSibilantAt (int64_t sample) const noexcept
 
 //==============================================================================
 VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sampleRate,
-                               const std::function<bool()>& shouldExit)
+                               const std::function<bool()>& shouldExit, const float* channelPeak)
 {
     VocalFeatures f;
     f.sampleRate = sampleRate;
@@ -92,6 +92,10 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
     for (int i = 0; i < pN; ++i) pwin[(size_t) i] = 0.5f - 0.5f * std::cos (2.0f * 3.14159265f * (float) i / (float) (pN - 1));
     const int lagLo = std::max (2, (int) std::lround (sampleRate / 1000.0)), lagHi = std::min (pN - 1, (int) std::lround (sampleRate / 70.0));
     const int kFlat = std::max (1, (int) std::lround (200.0 / binHz));
+    // tope de la planitud (Tone/Noise de las S): 24 kHz como maximo. A 44.1/48 kHz es su Nyquist (no cambia nada);
+    // a 88.2/96/192 kHz la zona sobre 24 kHz esta casi vacia (la voz no tiene nada ahi) y hacia que ninguna S
+    // pareciera ruido: a 96 kHz las S no se detectaban y se subian como palabras suaves.
+    const int kFlatTop = std::min (fftN / 2, (int) std::floor (24000.0 / binHz));
 
     for (size_t fr = 0; fr < numFrames; ++fr)
     {
@@ -107,7 +111,7 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
         {
             const float x = mono[start + i];
             e += (double) x * x;
-            pk = std::max (pk, std::abs (x));
+            pk = std::max (pk, channelPeak != nullptr ? channelPeak[start + i] : std::abs (x));
             buf[(size_t) i] = x * hann[(size_t) i];
         }
         fft.performRealOnlyForwardTransform (buf.data(), true);
@@ -121,7 +125,7 @@ VocalFeatures computeFeatures (const float* mono, int64_t numSamples, double sam
             tot += p;
             if (k >= kHi) hi += p;
             if (k >= kHi && k <= kTop) { logSum += std::log (p); linSum += p; ++nb; }
-            if (k >= kFlat) { fLog += std::log (p + 1.0e-14); fLin += p + 1.0e-14; ++fN; }
+            if (k >= kFlat && k <= kFlatTop) { fLog += std::log (p + 1.0e-14); fLin += p + 1.0e-14; ++fN; }
         }
 
         auto& ff = f.frames[fr];

@@ -355,6 +355,114 @@ int main (int argc, char** argv)
         check (liveTail <= liveWord + 3.0f, "Live: la cola no sube mas que la frase");
     }
 
+    // ---- techo de picos en voz ESTEREO: con un canal mas fuerte que el otro, ningun canal pasa el techo
+    //      (antes se media sobre la mezcla mono y un canal podia pasarlo ~0.5 dB: TEJADA en ARA/Transfer)
+    {
+        const int n = (int) (8.0 * fs);
+        std::vector<float> Lc ((size_t) n), Rc ((size_t) n), mono ((size_t) n), pk ((size_t) n);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = i / fs;
+            double v = 0.0;
+            for (int h = 1; h <= 6; ++h) v += std::sin (2.0 * 3.14159265 * 210.0 * h * t) / h;
+            const float env = (float) (0.6 + 0.4 * std::sin (2.0 * 3.14159265 * 0.5 * t));
+            Lc[(size_t) i] = (float) (0.55 * env * v) + 0.0015f * gauss (rng);   // izquierdo ~6 dB mas bajo
+            Rc[(size_t) i] = (float) (1.10 * env * v) + 0.0015f * gauss (rng);   // derecho mas fuerte
+            mono[(size_t) i] = 0.5f * (Lc[(size_t) i] + Rc[(size_t) i]);
+            pk[(size_t) i] = std::max (std::abs (Lc[(size_t) i]), std::abs (Rc[(size_t) i]));
+        }
+        auto fs4 = computeFeatures (mono.data(), n, fs, {}, pk.data());
+        AnalysisSettings s4; s4.targetDb = -6.0f; s4.peakCeilingDb = -1.0f;   // objetivo alto: obliga a frenar con el techo
+        auto p4 = computePlan (fs4, s4);
+        float worst = 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = p4.gainAt (i);
+            worst = std::max (worst, std::max (std::abs (Lc[(size_t) i] * g), std::abs (Rc[(size_t) i] * g)));
+        }
+        std::printf ("      estereo: pico del canal mas alto %.2f dBFS (techo -1.0)\n", gainToDb (worst));
+        check (gainToDb (worst) <= -0.9f, "estereo: ningun canal pasa el techo de picos");
+    }
+
+    // ---- arranque de Live con AUTO GAIN apagado: el primer sonido (una respiracion y luego la frase) no sube
+    //      de golpe mientras aprende la voz tipica (antes +20..+30 dB al empezar a sonar)
+    {
+        std::vector<float> y;
+        auto gap = [&] (double sec) { for (int i = 0; i < (int) (sec * fs); ++i) y.push_back (0.0005f * gauss (rng)); };
+        gap (0.6);
+        for (int i = 0; i < (int) (0.15 * fs); ++i) y.push_back (0.004f * gauss (rng));   // respiracion ~ -48 dB
+        const size_t phraseAt = y.size();
+        const float amp = dbToGain (-16.0f) * 1.2f;
+        for (int i = 0; i < (int) (4.0 * fs); ++i)
+        {
+            const double t = i / fs, env = std::fmod (t, 0.4) < 0.03 ? 0.03 : 1.0;
+            double v = 0.0;
+            for (int h = 1; h <= 6; ++h) v += std::sin (2.0 * 3.14159265 * 190.0 * h * t) / h;
+            y.push_back ((float) (amp * env * v * 0.75) + 0.0005f * gauss (rng));
+        }
+        LiveProcessor lp; lp.prepare (fs, 256, 1);
+        LiveProcessor::Settings ls; ls.a.autoGain = false; ls.a.targetDb = -13.5f - kAesRmsOffsetDb;
+        std::vector<float> out (y.size(), 0.0f);
+        juce::AudioBuffer<float> b (1, 256);
+        for (size_t pos = 0; pos + 256 <= y.size(); pos += 256)
+        {
+            for (int i = 0; i < 256; ++i) b.setSample (0, i, y[pos + (size_t) i]);
+            lp.process (b, ls, false, false);
+            for (int i = 0; i < 256; ++i) out[pos + (size_t) i] = b.getSample (0, i);
+        }
+        const int lat = lp.getLatency();
+        auto gainOver = [&] (size_t a, size_t len)
+        {
+            double pi = 0.0, po = 0.0;
+            for (size_t i = a; i < a + len && i + (size_t) lat < out.size(); ++i)
+            { pi += (double) y[i] * y[i]; const float o = out[i + (size_t) lat]; po += (double) o * o; }
+            return powerToDb (po / std::max (1.0e-20, pi));
+        };
+        const float startG = std::max (gainOver (phraseAt, (size_t) (0.05 * fs)), gainOver (phraseAt + (size_t) (0.1 * fs), (size_t) (0.1 * fs)));
+        const float settledG = gainOver (phraseAt + (size_t) (3.0 * fs), (size_t) (0.8 * fs));
+        std::printf ("      Live arranque (AUTO GAIN apagado): al empezar %+.1f dB, estable %+.1f dB\n", startG, settledG);
+        check (startG <= settledG + 3.0f, "Live: al empezar a sonar no sube de golpe (AUTO GAIN apagado)");
+    }
+
+    // ---- S a 96 kHz: la misma voz con S generada a 48 y a 96 kHz debe detectar las mismas S (antes, a 96 kHz la
+    //      planitud se media hasta 48 kHz, zona vacia, y casi ninguna S se detectaba: se subian como palabras)
+    {
+        auto makeVoice = [&] (double rate, std::vector<float>& out)
+        {
+            std::mt19937 r2 (11); std::normal_distribution<float> g2 (0.0f, 1.0f);
+            out.clear();
+            auto noise = [&] (double sec) { for (int i = 0; i < (int) (sec * rate); ++i) out.push_back (0.0015f * g2 (r2)); };
+            noise (0.8);
+            for (int ph = 0; ph < 4; ++ph)
+            {
+                const float amp = dbToGain (-14.0f) * 1.2f;
+                const size_t st = out.size();
+                for (int i = 0; i < (int) (1.6 * rate); ++i)
+                {
+                    const double t = i / rate, env = std::fmod (t, 0.4) < 0.03 ? 0.03 : 1.0;
+                    double v = 0.0;
+                    for (int h = 1; h <= 6; ++h) v += std::sin (2.0 * 3.14159265 * 180.0 * h * t) / h;
+                    out.push_back ((float) (amp * env * v * 0.75) + 0.0015f * g2 (r2));
+                }
+                // S de 90 ms: ruido filtrado entre 5.5 y 12 kHz (lo que tiene una S de verdad, sin nada sobre 24 kHz)
+                juce::dsp::IIR::Filter<float> hpS, lpS;
+                hpS.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass (rate, 5500.0);
+                lpS.coefficients = juce::dsp::IIR::Coefficients<float>::makeLowPass (rate, 12000.0);
+                const size_t s0 = st + (size_t) (0.8 * rate);
+                for (size_t i = s0; i < s0 + (size_t) (0.09 * rate) && i < out.size(); ++i)
+                    out[i] = lpS.processSample (hpS.processSample (g2 (r2) * amp * 0.9f));
+                noise (0.7);
+            }
+        };
+        std::vector<float> v48, v96;
+        makeVoice (48000.0, v48); makeVoice (96000.0, v96);
+        AnalysisSettings s5;
+        auto p48 = computePlan (computeFeatures (v48.data(), (int64_t) v48.size(), 48000.0), s5);
+        auto p96 = computePlan (computeFeatures (v96.data(), (int64_t) v96.size(), 96000.0), s5);
+        std::printf ("      S detectadas: a 48 kHz %d, a 96 kHz %d\n", p48.numSibilants, p96.numSibilants);
+        check (p48.numSibilants >= 3 && std::abs (p48.numSibilants - p96.numSibilants) <= 1, "las S se detectan igual a 48 y a 96 kHz");
+    }
+
     std::printf ("\n%s (%d fallas)\n", failures == 0 ? "TODO OK" : "HAY FALLAS", failures);
     return failures == 0 ? 0 : 1;
 }
