@@ -520,9 +520,46 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
                 segLoudOf[si] = segLoud;
                 d = (segLoud > ref ? downFactor : s.amount) * (ref - segLoud);
                 d = juce::jlimit (-s.maxRangeDb, s.maxRangeDb, d);
+                // NOTA SOSTENIDA: una nota larga y pareja ya se siente fuerte por lo que dura; subirla la
+                // hace sonar mas alta que la original (VOX MAIN, notas extendidas). Desde 0.6 s la subida
+                // se va apagando y desde 1.2 s ya no se sube (bajar si: lo que sobresale baja igual).
+                if (d > 0.0f)
+                {
+                    // ademas, si el AUTO GAIN sube toda la toma (para que el medidor marque igual que antes),
+                    // la nota larga se queda en su volumen original: nunca mas alta que la grabacion
+                    const float dur = (float) (b0 - a0) * hopMs / 1000.0f;
+                    const float w = juce::jlimit (0.0f, 1.0f, (1.2f - dur) / 0.6f);
+                    d = w * d + (1.0f - w) * std::min (0.0f, -(staticDb + outDb));
+                }
             }
             d = std::min (d, room);   // llegaria al techo: baja la palabra ENTERA
             for (size_t k = a0; k < b0; ++k) { segGain[k] = d; dyn[k] = d; }
+        }
+
+        // FINAL DE FRASE QUE CAE: cuando la frase termina bajando (la nota que cae, el ultimo pedazo que
+        // se apaga, el delay que repite), esos tramos finales no se suben mas que lo que venia antes:
+        // si se subieran, el final que ya venia cayendo volveria a crecer (VOX MAIN final de estrofa,
+        // TEJADA final con delays). Solo los tramos pegados al final de la frase y cada vez mas bajos.
+        {
+            const long endGap = msToFrames (250.0f), joinGap = msToFrames (150.0f);
+            for (size_t q = 0; q < segs.size(); ++q)
+            {
+                const bool phraseEnd = q + 1 == segs.size() || (long) segs[q + 1].first - (long) segs[q].second >= endGap;
+                if (! phraseEnd) continue;
+                size_t k = q;
+                while (k > 0 && (long) segs[k].first - (long) segs[k - 1].second <= joinGap
+                       && ! std::isnan (segLoudOf[k]) && ! std::isnan (segLoudOf[k - 1])
+                       && segLoudOf[k] < segLoudOf[k - 1] - 2.0f)
+                    --k;
+                for (size_t r = k + 1; r <= q; ++r)
+                {
+                    // tope: lo mismo que recibio el tramo anterior (el final sigue la ganancia de la palabra de
+                    // la que viene, asi se apaga en la misma proporcion que en la grabacion)
+                    const float cap = segGain[segs[r - 1].second - 1];
+                    if (segGain[segs[r].first] > cap)
+                        for (size_t z = segs[r].first; z < segs[r].second; ++z) { segGain[z] = cap; dyn[z] = cap; }
+                }
+            }
         }
 
         // COLAS Y AMBIENTE: lo que esta muy por debajo de la voz tipica (colas de reverb o delay, la

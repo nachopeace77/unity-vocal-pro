@@ -86,7 +86,8 @@ int main (int argc, char** argv)
 
     // ---- Voz sintetica: 5 frases a distintos niveles, silencios con ruido de sala y "S"
     const float levels[] = { -16.0f, -10.5f, -20.0f, -6.0f, -13.0f };
-    std::vector<float> x;
+    std::vector<float> x, xLive;   // xLive: las mismas frases sin valles (la prueba de Live de siempre)
+    bool wordGaps = true;
     auto addNoise = [&] (double seconds) { for (int i = 0; i < (int) (seconds * fs); ++i) x.push_back (0.0015f * gauss (rng)); };
     auto addPhrase = [&] (double seconds, float rmsDb)
     {
@@ -95,7 +96,9 @@ int main (int argc, char** argv)
         for (int i = 0; i < (int) (seconds * fs); ++i)
         {
             const double t = i / fs;
-            const double env = 0.8 + 0.2 * std::sin (2.0 * 3.14159265 * 3.0 * t);
+            // palabras de ~0.4 s separadas por un valle corto (una nota larga sin valles no se sube: eso
+            // se prueba aparte, mas abajo)
+            const double env = (wordGaps && std::fmod (t, 0.4) < 0.03 ? 0.03 : 1.0) * (0.8 + 0.2 * std::sin (2.0 * 3.14159265 * 3.0 * t));
             double v = 0.0;
             for (int h = 1; h <= 6; ++h) v += std::sin (2.0 * 3.14159265 * 180.0 * h * t) / h;
             x.push_back ((float) (amp * env * v * 0.75) + 0.0015f * gauss (rng));
@@ -108,6 +111,12 @@ int main (int argc, char** argv)
             x[i] = hpS.processSample (gauss (rng) * amp * 0.9f);
     };
 
+    wordGaps = false;
+    addNoise (1.0);
+    for (float l : levels) { addPhrase (1.6, l); addNoise (0.7); }
+    xLive.swap (x);
+    rng.seed (7);
+    wordGaps = true;
     addNoise (1.0);
     for (float l : levels) { addPhrase (1.6, l); addNoise (0.7); }
 
@@ -151,6 +160,32 @@ int main (int argc, char** argv)
         if (std::abs (outDb - expected) > 1.5f) allNear = false;
     }
     check (allNear, "frases a +/-1.5 dB del objetivo (respetando el Rango maximo)");
+
+    // ---- nota sostenida: una nota larga y suave (sin valles) no queda mas alta que la grabacion
+    {
+        std::vector<float> y;
+        auto tone = [&] (double sec, float db, bool words)
+        {
+            const float amp = dbToGain (db) * 1.2f;
+            for (int i = 0; i < (int) (sec * fs); ++i)
+            {
+                const double t = i / fs;
+                const double env = words && std::fmod (t, 0.4) < 0.03 ? 0.03 : 1.0;
+                double v = 0.0;
+                for (int h = 1; h <= 6; ++h) v += std::sin (2.0 * 3.14159265 * 200.0 * h * t) / h;
+                y.push_back ((float) (amp * env * v * 0.75) + 0.0015f * gauss (rng));
+            }
+        };
+        auto gap = [&] (double sec) { for (int i = 0; i < (int) (sec * fs); ++i) y.push_back (0.0015f * gauss (rng)); };
+        gap (0.8); tone (3.0, -10.0f, true); gap (0.6); tone (2.0, -18.0f, false); gap (0.6); tone (3.0, -10.0f, true); gap (0.8);
+        auto f2 = computeFeatures (y.data(), (int64_t) y.size(), fs);
+        AnalysisSettings s2; s2.autoGain = true;
+        auto p2 = computePlan (f2, s2);
+        const int64_t mid = (int64_t) ((0.8 + 3.0 + 0.6 + 1.0) * fs);
+        const float g = gainToDb (p2.gainAt (mid));
+        std::printf ("      nota larga suave: ganancia %+.2f dB\n", g);
+        check (g <= 0.05f, "nota sostenida nunca mas alta que la grabacion");
+    }
 
     // los silencios bajan ~10 dB (no a cero)
     {
@@ -225,25 +260,29 @@ int main (int argc, char** argv)
     {
         LiveProcessor lp; lp.prepare (fs, 256, 1);
         LiveProcessor::Settings ls; ls.a.peakCeilingDb = 6.0f; ls.cleanOn = true; ls.cleanAmount = 0.3f; ls.a.autoGain = true;
-        std::vector<float> y (x.size());
+        std::vector<float> y (xLive.size());
         juce::AudioBuffer<float> b (1, 256);
         bool finite = true;
-        for (size_t pos = 0; pos + 256 <= x.size(); pos += 256)
+        for (size_t pos = 0; pos + 256 <= xLive.size(); pos += 256)
         {
-            for (int i = 0; i < 256; ++i) b.setSample (0, i, x[pos + (size_t) i]);
+            for (int i = 0; i < 256; ++i) b.setSample (0, i, xLive[pos + (size_t) i]);
             lp.process (b, ls, prof == 1, false);
             for (int i = 0; i < 256; ++i) { y[pos + (size_t) i] = b.getSample (0, i); finite &= std::isfinite (b.getSample (0, i)); }
         }
         const int lat = lp.getLatency();
         // nivel de salida de la frase mas baja (-20 dB aprox) en su tramo final
         const auto& ph = plan.phrases[2];
-        double p = 0; int64_t cnt = 0;
-        for (int64_t i = ph.start + (ph.end - ph.start) / 2; i < ph.end - 4800; ++i) { const float v = y[(size_t) (i + lat)]; p += (double) v * v; ++cnt; }
+        double p = 0, pin = 0; int64_t cnt = 0;
+        for (int64_t i = ph.start + (ph.end - ph.start) / 2; i < ph.end - 4800; ++i)
+        {
+            const float v = y[(size_t) (i + lat)]; p += (double) v * v; pin += (double) xLive[(size_t) i] * xLive[(size_t) i]; ++cnt;
+        }
         const float outDb = powerToDb (p / (double) std::max<int64_t> (1, cnt));
+        const float inDb = powerToDb (pin / (double) std::max<int64_t> (1, cnt));   // el mismo tramo, en la entrada
         std::printf ("      Live %s: latencia %.1f ms, frase baja %.1f -> %.1f dB RMS\n",
-                     prof == 0 ? "Mezcla" : "Grabacion", 1000.0 * lat / fs, ph.levelDb, outDb);
+                     prof == 0 ? "Mezcla" : "Grabacion", 1000.0 * lat / fs, inDb, outDb);
         check (finite, prof == 0 ? "Live Mezcla sin valores invalidos" : "Live Grabacion sin valores invalidos");
-        check (outDb > ph.levelDb + 3.0f, prof == 0 ? "Live Mezcla sube la frase baja" : "Live Grabacion sube la frase baja");
+        check (outDb > inDb + 3.0f, prof == 0 ? "Live Mezcla sube la frase baja" : "Live Grabacion sube la frase baja");
     }
 
     std::printf ("\n%s (%d fallas)\n", failures == 0 ? "TODO OK" : "HAY FALLAS", failures);
