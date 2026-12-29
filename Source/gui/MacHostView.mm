@@ -20,8 +20,13 @@ namespace uvp
         if (host == nil)
             return false;
 
-        const NSRect own    = [view frame];
-        const NSRect parent = [host bounds];
+        const NSRect own = [view frame];
+
+        // del contenedor del DAW, solo la parte que de verdad se ve en su ventana:
+        // Studio Pro a veces da un contenedor mas grande que la ventana y la ventana lo recorta
+        NSRect parent = [host visibleRect];
+        if (NSIsEmptyRect (parent))
+            parent = [host bounds];
 
         ownW  = (int) std::lround (own.size.width);
         ownH  = (int) std::lround (own.size.height);
