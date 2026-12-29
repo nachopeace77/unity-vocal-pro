@@ -897,5 +897,32 @@ void UnityVocalProAudioProcessorEditor::resized()
 
 void UnityVocalProAudioProcessorEditor::timerCallback()
 {
+    // los primeros 3 s tras abrir: en Mac, Studio Pro a veces muestra el plugin en un area distinta
+    // al tamano que creen tener sus componentes (se veia cortado hasta mover la ventana)
+    if (sizeSyncTicks < 30)
+    {
+        ++sizeSyncTicks;
+        syncSizeWithHostWindow();
+    }
     canvas->refresh();
+}
+
+void UnityVocalProAudioProcessorEditor::syncSizeWithHostWindow()
+{
+   #if JUCE_MAC
+    auto* peer = getPeer();
+    if (peer == nullptr || ! isShowing())
+        return;
+
+    // area que el DAW muestra de verdad (la vista nativa), menos lo que ocupe el contenedor del formato
+    auto* top = getTopLevelComponent();
+    const auto shown = peer->getBounds();
+    const int extraW = top != nullptr ? top->getWidth()  - getWidth()  : 0;
+    const int extraH = top != nullptr ? top->getHeight() - getHeight() : 0;
+    const int w = shown.getWidth()  - extraW;
+    const int h = shown.getHeight() - extraH;
+
+    if (w >= 400 && h >= 280 && (w != getWidth() || h != getHeight()))
+        setSize (w, h);   // resized() reescala todo para que quepa completo
+   #endif
 }

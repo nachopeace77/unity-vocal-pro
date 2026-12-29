@@ -23,6 +23,9 @@ public:
 private:
     class Canvas;
     void timerCallback() override;
+    void syncSizeWithHostWindow();   // Mac: ajusta el plugin al area real que muestra el DAW al abrir
+
+    int sizeSyncTicks = 0;           // revisiones del tamano durante los primeros segundos tras abrir
 
     UnityVocalProAudioProcessor& proc;
     uvp::LookAndFeel3D laf;

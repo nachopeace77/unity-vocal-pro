@@ -285,6 +285,76 @@ int main (int argc, char** argv)
         check (outDb > inDb + 3.0f, prof == 0 ? "Live Mezcla sube la frase baja" : "Live Grabacion sube la frase baja");
     }
 
+    // ---- colas y espacios con Silencios ENCENDIDO: un eco, cola o respiracion suelto poco despues de la frase
+    //      (22 dB por debajo de la voz) no sube mas que la frase de la que viene. Antes, con Silencios encendido, las
+    //      colas y respiraciones subian de golpe hasta +18 dB (Transfer en Mac); ARA, Transfer y Live igual.
+    {
+        std::vector<float> y;
+        auto gap = [&] (double sec) { for (int i = 0; i < (int) (sec * fs); ++i) y.push_back (0.0015f * gauss (rng)); };
+        auto words = [&] (double sec, float db)
+        {
+            const float amp = dbToGain (db) * 1.2f;
+            for (int i = 0; i < (int) (sec * fs); ++i)
+            {
+                const double t = i / fs, env = std::fmod (t, 0.4) < 0.03 ? 0.03 : 1.0;
+                double v = 0.0;
+                for (int h = 1; h <= 6; ++h) v += std::sin (2.0 * 3.14159265 * 190.0 * h * t) / h;
+                y.push_back ((float) (amp * env * v * 0.75) + 0.0015f * gauss (rng));
+            }
+        };
+        auto echo = [&] (double sec, float db)   // eco/cola suelto con tono (como el delay de TEJADA)
+        {
+            const float amp = dbToGain (db) * 1.2f;
+            for (int i = 0; i < (int) (sec * fs); ++i)
+            {
+                const double t = i / fs;
+                double v = 0.0;
+                for (int h = 1; h <= 6; ++h) v += std::sin (2.0 * 3.14159265 * 190.0 * h * t) / h;
+                y.push_back ((float) (amp * v * 0.75) + 0.0015f * gauss (rng));
+            }
+        };
+        gap (0.8);
+        words (2.4, -12.0f); gap (0.25); echo (0.5, -34.0f); gap (0.8);
+        words (2.4, -12.0f); gap (0.25); echo (0.5, -34.0f); gap (0.8);
+        const int64_t wordEnd = (int64_t) ((0.8 + 2.2) * fs), tailMid = (int64_t) ((0.8 + 2.4 + 0.25 + 0.25) * fs);
+
+        auto f3 = computeFeatures (y.data(), (int64_t) y.size(), fs);
+        AnalysisSettings s3; s3.autoGain = true;   // Silencios encendido (protectTails = false), como viene de fabrica
+        auto p3 = computePlan (f3, s3);
+        float tailMax = -100.0f;
+        for (int64_t i = tailMid - (int64_t) (0.15 * fs); i < tailMid + (int64_t) (0.15 * fs); i += 240)
+            tailMax = std::max (tailMax, gainToDb (p3.gainAt (i)));
+        const float wordG = gainToDb (p3.gainAt (wordEnd));
+        std::printf ("      eco suelto con Silencios encendido: frase %+.1f dB, eco max %+.1f dB\n", wordG, tailMax);
+        check (tailMax <= wordG + 1.0f, "ARA/Transfer: la cola no sube mas que la frase (Silencios encendido)");
+
+        // Live (Mezcla): mismo audio en tiempo real
+        LiveProcessor lp; lp.prepare (fs, 256, 1);
+        LiveProcessor::Settings ls; ls.a.autoGain = true;
+        std::vector<float> out (y.size(), 0.0f);
+        juce::AudioBuffer<float> b (1, 256);
+        for (size_t pos = 0; pos + 256 <= y.size(); pos += 256)
+        {
+            for (int i = 0; i < 256; ++i) b.setSample (0, i, y[pos + (size_t) i]);
+            lp.process (b, ls, false, false);
+            for (int i = 0; i < 256; ++i) out[pos + (size_t) i] = b.getSample (0, i);
+        }
+        const int lat = lp.getLatency();
+        auto gainOver = [&] (int64_t a, int64_t len)
+        {
+            double pi = 0.0, po = 0.0;
+            for (int64_t i = a; i < a + len && i + lat < (int64_t) out.size(); ++i)
+            { pi += (double) y[(size_t) i] * y[(size_t) i]; const float o = out[(size_t) (i + lat)]; po += (double) o * o; }
+            return powerToDb (po / std::max (1.0e-20, pi) );
+        };
+        const float liveWord = gainOver (wordEnd, (int64_t) (0.2 * fs));   // final de la frase de la que viene el eco
+        const float liveTail = gainOver (tailMid - (int64_t) (0.15 * fs), (int64_t) (0.3 * fs));
+        std::printf ("      Live eco suelto: frase %+.1f dB, eco %+.1f dB\n", liveWord, liveTail);
+        // Live sigue la misma regla, pero con la voz tipica medida en vivo (sin ver la cancion entera): margen 3 dB
+        // (antes de la proteccion este eco subia ~6 dB sobre la frase, y en voces reales hasta +18 dB)
+        check (liveTail <= liveWord + 3.0f, "Live: la cola no sube mas que la frase");
+    }
+
     std::printf ("\n%s (%d fallas)\n", failures == 0 ? "TODO OK" : "HAY FALLAS", failures);
     return failures == 0 ? 0 : 1;
 }

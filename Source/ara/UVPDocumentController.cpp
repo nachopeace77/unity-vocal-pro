@@ -6,6 +6,12 @@
 
 namespace uvp
 {
+// Al renderizar/exportar (no en tiempo real) se espera a que el audio de la pista este leido.
+// Antes se esperaban solo 100 ms: en Mac el render iba mas rapido que la lectura por adelantado
+// (bloques de 32768 muestras) y, si un bloque no llegaba a tiempo, ese pedazo salia en silencio
+// (huecos de ~43 ms en el archivo exportado). Tope de seguridad para no colgar nunca el DAW.
+static constexpr int kOfflineReadTimeoutMs = 5000;
+
 //==============================================================================
 class UVPAudioSource::AnalysisThread final : public juce::Thread
 {
@@ -357,7 +363,7 @@ bool UVPPlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 }
 
                 if (auto* b = dynamic_cast<juce::BufferingAudioReader*> (st.reader.get()))
-                    b->setReadTimeout (realtime == juce::AudioProcessor::Realtime::no ? 100 : 0);
+                    b->setReadTimeout (realtime == juce::AudioProcessor::Realtime::no ? kOfflineReadTimeoutMs : 0);
 
                 // ---- mientras se convierte: conversion en vivo (el plan debe estar a la frecuencia del archivo)
                 const GainPlan* plan = nullptr;
@@ -448,7 +454,7 @@ bool UVPPlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer, juce::
             if (renderRange.isEmpty()) continue;
 
             if (auto* b = dynamic_cast<juce::BufferingAudioReader*> (st.reader.get()))
-                b->setReadTimeout (realtime == juce::AudioProcessor::Realtime::no ? 100 : 0);
+                b->setReadTimeout (realtime == juce::AudioProcessor::Realtime::no ? kOfflineReadTimeoutMs : 0);
 
             const GainPlan* plan = nullptr;
             if (planTry.isLocked())

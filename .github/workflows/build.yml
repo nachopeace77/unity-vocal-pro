@@ -56,7 +56,12 @@ jobs:
           name: installer-artwork
           path: packaging/artwork
       - name: Configurar
-        run: cmake -S . -B build -A x64
+        run: cmake -S . -B build -A x64 -DUVP_BUILD_TESTS=ON
+      - name: Pruebas del motor en Windows (si falla alguna, no se publica el instalador)
+        shell: bash
+        run: |
+          cmake --build build --config Release --target UvpTests --parallel
+          ./build/UvpTests_artefacts/Release/UvpTests.exe
       - name: Compilar plugin + instalador
         run: cmake --build build --config Release --target UnityVocalProInstaller --parallel
       - name: Preparar
@@ -101,7 +106,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configurar
-        run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+        run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DUVP_BUILD_TESTS=ON
+      - name: Pruebas del motor en Mac
+        run: |
+          cmake --build build --config Release --target UvpTests -- -quiet
+          ./build/UvpTests_artefacts/Release/UvpTests
       - name: Compilar
         run: cmake --build build --config Release --target UnityVocalPro_VST3 UnityVocalPro_AU -- -quiet
       - name: Empaquetar (firma ad-hoc + zip con instrucciones)

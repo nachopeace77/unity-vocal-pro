@@ -168,6 +168,7 @@ private:
         decW = 0; decCount = 0;
         std::fill (pkRing.begin(), pkRing.end(), 0.0f);
         dqHead = 0; dqSize = 0; sampleCount = 0; capDbS = 60.0f;
+        lastWordDyn = 0.0f; hopsSinceWord = 100000; quietHold = 0.0f; inQuiet = false;
     }
 
     void endOfHop (const Settings& s, float hopMs, float aShort, float aFast, float aRef, int holdFrames, int protectFrames,
@@ -178,6 +179,7 @@ private:
         const float hf = hopE > 1.0e-12 ? (float) std::min (1.0, hopEh / hopE) : 0.0f;
         const float peakDb = gainToDb (hopPeak);
         hopPos = 0; hopE = hopEh = 0.0; hopPeak = 0.0f; hopZc = 0;
+        if (hopsSinceWord < 100000) ++hopsSinceWord;
 
         // piso de ruido: sigue el minimo, sube despacio (0.3 dB/s)
         if (rmsDb > -120.0f) floorDb = std::min (rmsDb, floorDb + 0.3f * 0.005f);
@@ -197,20 +199,50 @@ private:
             if (! levelInit) { shortE = fastE = refE = e; levelInit = true; }
             shortE += aShort * (e - shortE);
             fastE  += aFast  * (e - fastE);
-            refE   += aRef   * (e - refE);
+            // la referencia (voz tipica) no se deja arrastrar por colas, ecos ni respiraciones: igual que la
+            // mediana de ARA/Transfer, solo la mueve lo que esta a menos de 12 dB de la voz
+            if (powerToDb (refE) - rmsDb <= 12.0f)
+                refE += aRef * (e - refE);
             const float L = powerToDb (shortE), Lf = powerToDb (fastE), ref = powerToDb (refE);
             referenceDb.store (ref);
 
             const float staticDb = s.a.autoGain ? 0.0f : juce::jlimit (-40.0f, 40.0f, s.a.targetDb - ref);
             float d = juce::jlimit (-s.a.maxRangeDb, s.a.maxRangeDb, s.a.amount * (ref - L));
             d -= s.a.peaks * std::max (0.0f, (Lf + d) - (ref + 4.0f));
+            // COLAS Y AMBIENTE (igual que ARA/Transfer): lo que esta 12 dB o mas bajo la voz tipica
+            // (colas de reverb o delay, respiraciones, espacios) no se sube como si fuera una palabra.
+            // Entre 12 y 20 dB la subida se va apagando; mas abajo queda la ganancia de la palabra
+            // anterior (si viene pegada, 300 ms) o la base.
+            {
+                // con el nivel de este instante: las medidas promediadas aun "recuerdan" la palabra anterior
+                // y no ven enseguida que el eco o la respiracion es bajo
+                const float quiet = ref - rmsDb;
+                if (quiet > 12.0f)
+                {
+                    const float w = juce::jlimit (0.0f, 1.0f, (20.0f - quiet) / 8.0f);
+                    // como ARA: se decide una vez por tramo bajo (si empezo pegado a la palabra, 300 ms)
+                    if (! inQuiet) { quietHold = hopsSinceWord <= 60 ? lastWordDyn : 0.0f; inQuiet = true; }
+                    d = std::min (d, w * d + (1.0f - w) * quietHold);
+                }
+                else
+                {
+                    // la ganancia que se mantiene es la del cuerpo de la palabra (a menos de 6 dB de la voz),
+                    // no la de su final que ya se apaga (como ARA: una sola ganancia por palabra)
+                    if (quiet <= 6.0f) lastWordDyn = d;
+                    hopsSinceWord = 0;
+                    inQuiet = false;
+                }
+            }
             float g = staticDb + juce::jlimit (-s.a.maxRangeDb, s.a.maxRangeDb, d) + (s.a.autoGain ? s.a.outputDb : 0.0f);
             if (peakDb + g > s.a.peakCeilingDb) g = s.a.peakCeilingDb - peakDb;   // techo: solo baja la ganancia
             desired = g;
             staticHold = staticDb + (s.a.autoGain ? s.a.outputDb : 0.0f);
         }
         else if (! voice)
+        {
             desired = staticHold;   // silencio: solo la ganancia de base
+            inQuiet = false;
+        }
 
         // cola fija (sin reservar memoria en el hilo de audio)
         decisions[decW] = { desired, open ? 0.0f : silenceDb, sib ? s.a.sGainDb : s.a.restGainDb, sib };
@@ -244,6 +276,10 @@ private:
     size_t dqHead = 0, dqSize = 0;
     juce::int64 sampleCount = 0;
     float capDbS = 60.0f;
+    float lastWordDyn = 0.0f;               // ultimo ajuste de una palabra (para las colas)
+    int hopsSinceWord = 100000;
+    float quietHold = 0.0f;                 // ganancia que mantiene el tramo bajo actual
+    bool inQuiet = false;
     std::atomic<float> referenceDb { -10.5f }, noiseFloorShared { -90.0f }, currentGainDb { 0.0f }, nowBright { -1.0f };
     std::atomic<bool> relearn { false };
 };

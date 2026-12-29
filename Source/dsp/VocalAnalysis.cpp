@@ -566,7 +566,9 @@ static GainPlan computePlanOnce (const VocalFeatures& f, const AnalysisSettings&
         // nota que muere, respiraciones, sala) no es una palabra suave: no se sube. Antes se subia hasta
         // el rango maximo (TEJADA: colas subidas +18 dB = bombeo). Entre 12 y 20 dB bajo la voz la subida
         // se va apagando; mas abajo sigue con la ganancia de lo anterior (si viene pegado) o la base.
-        if (s.protectTails)
+        // Activo SIEMPRE (con Silencios encendido o apagado): antes solo con Silencios apagado, y con
+        // Silencios encendido las respiraciones y los espacios subian de golpe hasta +18 dB (Transfer en
+        // Mac). Las palabras no cambian: solo actua en lo que esta 12 dB o mas por debajo de la voz tipica.
         {
             const float q0 = 12.0f, q1 = 20.0f;
             const int gapMax = msToFrames (300.0f);

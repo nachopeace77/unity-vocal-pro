@@ -140,7 +140,10 @@ private:
 
     // ---- Transfer: la toma se guarda indexada por posicion de la linea de tiempo
     static constexpr double kMaxTransferSeconds = 600.0;
-    std::vector<float> capture;
+    // la toma se guarda en estereo (como ARA, que lee los canales del archivo): izquierdo en 'capture'
+    // y derecho en 'captureR' (solo si la pista es estereo). El analisis usa la mezcla de los dos.
+    std::vector<float> capture, captureR;
+    bool stereoCapture = false;
     std::atomic<bool> captureReady { false };
     std::atomic<juce::int64> capStart { -1 }, capEnd { -1 };
     bool wasCapturing = false;

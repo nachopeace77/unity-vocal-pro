@@ -85,7 +85,7 @@ void UnityVocalProAudioProcessor::prepareToPlay (double sampleRate, int samplesP
     inMeter.prepare (sampleRate);
     outMeter.prepare (sampleRate);
     inputCopy.setSize (juce::jmax (1, ch), samplesPerBlock);
-    transferRenderer.prepare (sampleRate, samplesPerBlock, 1);
+    transferRenderer.prepare (sampleRate, samplesPerBlock, juce::jlimit (1, 2, ch));   // estereo, como ARA
 
    #if JucePlugin_Enable_ARA
     prepareToPlayForARA (sampleRate, samplesPerBlock, ch, getProcessingPrecision());
@@ -232,15 +232,16 @@ void UnityVocalProAudioProcessor::processTransfer (juce::AudioBuffer<float>& buf
         // escucha la pista: guarda la toma en mono (la salida es la entrada sin tocar)
         if (playing && captureReady.load() && t >= 0)
         {
-            const int nCh = juce::jmax (1, getTotalNumInputChannels());
             const auto size = (juce::int64) capture.size();
+            const bool st = stereoCapture && buffer.getNumChannels() > 1 && (juce::int64) captureR.size() == size;
+            const auto* inL = buffer.getReadPointer (0);
+            const auto* inR = st ? buffer.getReadPointer (1) : nullptr;
             for (int i = 0; i < num; ++i)
             {
                 const auto idx = t + i;
                 if (idx >= size) break;
-                float m = 0.0f;
-                for (int c = 0; c < nCh; ++c) m += buffer.getSample (c, i);
-                capture[(size_t) idx] = m / (float) nCh;
+                capture[(size_t) idx] = inL[i];
+                if (st) captureR[(size_t) idx] = inR[i];
             }
             const auto end = std::min<juce::int64> (size, (juce::int64) t + num);
             if (capStart.load() < 0 || t < capStart.load()) capStart = t;
@@ -264,15 +265,19 @@ void UnityVocalProAudioProcessor::processTransfer (juce::AudioBuffer<float>& buf
         status.liveAutoBrightness = transferPlanFeatures->autoBrightness;
     }
 
-    const auto* cap = capture.data();
     const auto capSize = (juce::int64) capture.size();
-    SourceRenderer::ReadFn read = [cap, capSize] (juce::AudioBuffer<float>& dest, int destStart, int n, int64_t srcStart)
+    const float* caps[2] = { capture.data(), (stereoCapture && (juce::int64) captureR.size() == capSize) ? captureR.data() : capture.data() };
+    SourceRenderer::ReadFn read = [caps, capSize] (juce::AudioBuffer<float>& dest, int destStart, int n, int64_t srcStart)
     {
-        auto* d = dest.getWritePointer (0, destStart);
-        for (int i = 0; i < n; ++i)
+        for (int c = 0; c < dest.getNumChannels(); ++c)
         {
-            const auto idx = srcStart + i;
-            d[i] = (idx >= 0 && idx < capSize) ? cap[idx] : 0.0f;
+            const float* cap = caps[juce::jmin (c, 1)];
+            auto* d = dest.getWritePointer (c, destStart);
+            for (int i = 0; i < n; ++i)
+            {
+                const auto idx = srcStart + i;
+                d[i] = (idx >= 0 && idx < capSize) ? cap[idx] : 0.0f;
+            }
         }
         return true;
     };
@@ -387,7 +392,10 @@ void UnityVocalProAudioProcessor::updateTransfer (const AnalysisSettings& s)
     // reserva la memoria de la toma solo cuando se usa Transfer
     if (! captureReady.load())
     {
-        capture.assign ((size_t) (kMaxTransferSeconds * currentSampleRate), 0.0f);
+        const auto len = (size_t) (kMaxTransferSeconds * currentSampleRate);
+        capture.assign (len, 0.0f);
+        stereoCapture = getTotalNumInputChannels() > 1;
+        if (stereoCapture) captureR.assign (len, 0.0f); else captureR.clear();
         captureReady = true;
     }
 
@@ -400,6 +408,7 @@ void UnityVocalProAudioProcessor::updateTransfer (const AnalysisSettings& s)
             const juce::SpinLock::ScopedLockType sl (transferLock);
             transferPlan.reset();
             std::fill (capture.begin(), capture.end(), 0.0f);
+            std::fill (captureR.begin(), captureR.end(), 0.0f);
             capStart = -1; capEnd = -1;
         }
         wasCapturing = true;
@@ -415,9 +424,19 @@ void UnityVocalProAudioProcessor::updateTransfer (const AnalysisSettings& s)
         {
             transferJobRunning = true;
             const double fs = currentSampleRate;
-            const float* data = capture.data();
-            analysisPool.addJob ([this, data, end, fs]
+            const float* dataL = capture.data();
+            const float* dataR = (stereoCapture && captureR.size() == capture.size()) ? captureR.data() : nullptr;
+            analysisPool.addJob ([this, dataL, dataR, end, fs]
             {
+                // mezcla mono de los canales, igual que el analisis de ARA
+                std::vector<float> mono;
+                const float* data = dataL;
+                if (dataR != nullptr)
+                {
+                    mono.resize ((size_t) end);
+                    for (juce::int64 i = 0; i < end; ++i) mono[(size_t) i] = 0.5f * (dataL[i] + dataR[i]);
+                    data = mono.data();
+                }
                 auto f = std::make_shared<VocalFeatures> (computeFeatures (data, end, fs));
                 {
                     const juce::SpinLock::ScopedLockType sl (pendingLock);
