@@ -27,7 +27,7 @@ inline const juce::Colour silence   { 0xff3a4757 };
 
 struct Fonts
 {
-    juce::Typeface::Ptr regular, semibold, bold, condensed, mono, script, brandSemi;
+    juce::Typeface::Ptr regular, semibold, bold, condensed, mono, script, brandSemi, brandRegular;
 
     static Fonts& get()
     {
@@ -40,6 +40,8 @@ struct Fonts
     juce::Font label (float size) const                     { return juce::Font (juce::FontOptions (condensed).withHeight (size * 0.92f)); }
     /** Letra de la marca (logo UNITY / VOCAL PRO): se queda en Barlow. */
     juce::Font brand (float size) const                     { return juce::Font (juce::FontOptions (brandSemi).withHeight (size)); }
+    /** Segunda palabra del logo de la serie Unity ("VOCAL PRO"): Barlow Regular (kit de logo). */
+    juce::Font brandLight (float size) const                { return juce::Font (juce::FontOptions (brandRegular).withHeight (size)); }
     juce::Font number (float size) const                    { return juce::Font (juce::FontOptions (mono).withHeight (size)); }
     juce::Font signature (float size) const                 { return juce::Font (juce::FontOptions (script).withHeight (size)); }
 
@@ -51,6 +53,7 @@ private:
         regular   = load (BinaryData::InterMedium_ttf, BinaryData::InterMedium_ttfSize);
         semibold  = load (BinaryData::InterSemiBold_ttf, BinaryData::InterSemiBold_ttfSize);
         brandSemi = load (BinaryData::BarlowSemiBold_ttf, BinaryData::BarlowSemiBold_ttfSize);
+        brandRegular = load (BinaryData::BarlowRegular_ttf, BinaryData::BarlowRegular_ttfSize);
         bold      = load (BinaryData::BarlowBold_ttf, BinaryData::BarlowBold_ttfSize);
         condensed = load (BinaryData::InterSemiBold_ttf, BinaryData::InterSemiBold_ttfSize);
         mono      = load (BinaryData::JetBrainsMono_ttf, BinaryData::JetBrainsMono_ttfSize);
@@ -80,5 +83,34 @@ inline void drawSpaced (juce::Graphics& g, const juce::String& s, juce::Rectangl
 inline juce::ColourGradient brandGradient (float x0, float y0, float x1, float y1)
 {
     return juce::ColourGradient (blue, x0, y0, mint, x1, y1, false);
+}
+
+/** Logo de la serie Unity, segun el kit de logo (igual que Unity Flow):
+    "UNITY" en Barlow SemiBold blanco y, pegada sin espacio, la segunda palabra en Barlow Regular con
+    el degradado azul -> menta; 0.1 em entre letras en las dos. Devuelve el ancho total.
+    Con draw = false solo mide. */
+inline float drawUnityName (juce::Graphics* g, const juce::String& second, float x, float baseline, float size, bool draw = true)
+{
+    const auto& f = Fonts::get();
+    auto arrange = [size] (const juce::Font& font, const juce::String& t)
+    {
+        juce::GlyphArrangement ga; ga.addLineOfText (font, t, 0, 0);
+        for (int i = 0; i < ga.getNumGlyphs(); ++i) ga.getGlyph (i).moveBy (0.1f * size * (float) i, 0);
+        return ga;
+    };
+    auto gu = arrange (f.brand (size), "UNITY");
+    auto gv = arrange (f.brandLight (size), second);
+    // avance de "UNITY" con su espaciado (como textWidth de JUCE con kerning 0.1), menos 1 px: queda pegado
+    const float uw = juce::GlyphArrangement::getStringWidth (f.brand (size), "UNITY") + 0.1f * size * 5.0f - 1.0f;
+    const float wv = gv.getBoundingBox (0, -1, true).getRight();
+    if (draw && g != nullptr)
+    {
+        gu.moveRangeOfGlyphs (0, -1, x, baseline);
+        g->setColour (text); gu.draw (*g);
+        gv.moveRangeOfGlyphs (0, -1, x + uw, baseline);
+        juce::Path p; gv.createPath (p);
+        g->setGradientFill (brandGradient (x + uw, 0, x + uw + wv, 0)); g->fillPath (p);
+    }
+    return uw + wv;
 }
 } // namespace uvp::theme

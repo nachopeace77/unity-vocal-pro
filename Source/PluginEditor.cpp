@@ -418,26 +418,8 @@ public:
         g.setColour (borderLo); g.drawHorizontalLine (72, 0, W);
         if (logo.isValid()) g.drawImage (logo, juce::Rectangle<float> (26, 14, 44, 44), juce::RectanglePlacement::centred);   // misma altura que ARA/Transfer/Live
 
-        // logo: UNITY VOCAL PRO en una linea, sin marco; "VOCAL PRO" con el degradado azul -> menta
-        {
-            const auto titleFont = f.brand (27.0f);
-            auto line = [&] (const juce::String& t, float x, float tracking)
-            {
-                juce::GlyphArrangement ga; ga.addLineOfText (titleFont, t, 0, 0);
-                for (int i = 0; i < ga.getNumGlyphs(); ++i) ga.getGlyph (i).moveBy (tracking * (float) i, 0);
-                ga.moveRangeOfGlyphs (0, -1, x, 36.0f);   // titulo arriba del bloque (16..56, como los botones)
-                return ga;
-            };
-            auto unity = line ("UNITY", 88.0f, 4.0f);
-            const float wUnity = unity.getBoundingBox (0, -1, true).getRight();
-            g.setColour (text);
-            unity.draw (g);
-            auto vocal = line ("VOCAL PRO", wUnity + 12.0f, 4.0f);
-            const auto vb = vocal.getBoundingBox (0, -1, true);
-            g.setGradientFill (brandGradient (vb.getX(), 0, vb.getRight(), 0));
-            juce::Path vp; vocal.createPath (vp);
-            g.fillPath (vp);
-        }
+        // logo: UNITY VOCAL PRO con la tipografia del kit (Barlow SemiBold + Barlow Regular con degradado)
+        drawUnityName (&g, "VOCAL PRO", 88.0f, 36.0f, 28.0f);
         g.setColour (juce::Colour (0xffc8d3de));
         drawSpaced (g, "VOCAL LEVELER  " + dot + "  SOFT GATE  " + dot + "  SIBILANCE", { 88, 44, 320, 14 }, f.label (10.0f), 3.0f, juce::Justification::centredLeft);
 
@@ -650,17 +632,13 @@ public:
                     }
                 }
             }
-            // derecha: UNITY VOCAL PRO y la version al lado, en la misma linea
+            // derecha: UNITY VOCAL PRO (tipografia del kit) y la version al lado, en la misma linea
             const juce::String ver = "v" + juce::String (JucePlugin_VersionString);
             juce::GlyphArrangement gver; gver.addLineOfText (smallFont, ver, 0, 0);
             const float wv = gver.getBoundingBox (0, -1, true).getWidth();
-            auto gu = glyphs ("UNITY"), gv = glyphs ("VOCAL PRO");
-            const float w1 = gu.getBoundingBox (0, -1, true).getWidth(), w2 = gv.getBoundingBox (0, -1, true).getWidth();
-            const float right = W - 24.0f, xv = right - wv, x2 = xv - 10.0f - w2, x1 = x2 - 8.0f - w1;
-            gu.moveRangeOfGlyphs (0, -1, x1, base); g.setColour (textSoft); gu.draw (g);
-            gv.moveRangeOfGlyphs (0, -1, x2, base);
-            juce::Path vp; gv.createPath (vp);
-            g.setGradientFill (brandGradient (x2, 0, x2 + w2, 0)); g.fillPath (vp);
+            const float right = W - 24.0f, xv = right - wv;
+            const float nameW = drawUnityName (nullptr, "VOCAL PRO", 0, 0, 15.0f, false);
+            drawUnityName (&g, "VOCAL PRO", xv - 10.0f - nameW, base, 15.0f);
             gver.moveRangeOfGlyphs (0, -1, xv, base); g.setColour (juce::Colours::white); gver.draw (g);
         }
     }
