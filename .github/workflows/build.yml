@@ -86,17 +86,34 @@ jobs:
         with:
           name: UnityVocalPro-Windows-Installer
           path: dist
-      - name: Crear o reemplazar la version
+      - name: Publicar el instalador de Windows (sin tocar el de Mac)
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           VER=$(grep -oP 'project\(UNITY_VOCAL_PRO VERSION \K[0-9.]+' CMakeLists.txt)
-          echo "Version $VER"
-          gh release delete "v$VER" --repo "${{ github.repository }}" --cleanup-tag --yes || true
-          gh release create "v$VER" dist/UnityVocalPro-Windows-Installer.exe \
-            --repo "${{ github.repository }}" --target "${{ github.sha }}" --latest \
-            --title "Unity Vocal Pro $VER" \
-            --notes "Instalador de Windows (VST3 + ARA) - compilacion ${GITHUB_SHA::7}. Enlace fijo: https://github.com/${{ github.repository }}/releases/latest/download/UnityVocalPro-Windows-Installer.exe"
+          SHA7="${GITHUB_SHA::7}"
+          echo "Version $VER - compilacion $SHA7"
+          # Windows y Mac se publican por separado en la misma version: aqui solo se reemplaza el .exe de
+          # Windows. El instalador de Mac (lo sube el script de la Mac) se queda como esta.
+          if gh release view "v$VER" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "v$VER" dist/UnityVocalPro-Windows-Installer.exe --repo "$REPO" --clobber
+          else
+            gh release create "v$VER" dist/UnityVocalPro-Windows-Installer.exe --repo "$REPO" \
+              --target "$GITHUB_SHA" --latest --title "Unity Vocal Pro $VER" --notes "Unity Vocal Pro $VER"
+          fi
+          # notas: de que codigo salio cada instalador (se conserva la linea de Mac)
+          BODY=$(gh release view "v$VER" --repo "$REPO" --json body -q .body)
+          MAC=$(printf '%s\n' "$BODY" | grep '^- Mac' || echo "- Mac (VST3 + AU): pendiente de compilar en la Mac")
+          {
+            echo "Unity Vocal Pro $VER"
+            echo
+            echo "- Windows (VST3 + ARA): compilacion $SHA7 - https://github.com/$REPO/releases/latest/download/UnityVocalPro-Windows-Installer.exe"
+            echo "$MAC"
+            echo
+            echo "Los dos instaladores estan alineados cuando muestran la misma compilacion."
+          } > notas.md
+          gh release edit "v$VER" --repo "$REPO" --notes-file notas.md --latest
 
   macos:
     name: macOS (VST3 + AU, Universal)
